@@ -303,7 +303,7 @@ fun MatchScreen(
                     )
 
                     // Ball-in-hand Confirm Chip
-                    AnimatedVisibility(
+                    androidx.compose.animation.AnimatedVisibility(
                         visible = isBallInHand,
                         enter = fadeIn() + slideInVertically { it / 2 },
                         exit = fadeOut() + slideOutVertically { it / 2 },
