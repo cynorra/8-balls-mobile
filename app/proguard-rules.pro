@@ -1,0 +1,2 @@
+-keep class com.rork.ballsurge.data.** { *; }
+-keep class com.rork.ballsurge.net.** { *; }

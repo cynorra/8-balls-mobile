@@ -1,0 +1,360 @@
+package com.rork.ballsurge.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+@Serializable
+data class Settings(
+    val language: String = "auto",
+    val musicEnabled: Boolean = true,
+    val sfxEnabled: Boolean = true,
+    val vibrationEnabled: Boolean = true,
+    val musicTrackId: String = "lounge",
+    val aimSensitivity: Float = 1.0f,
+    val leftHanded: Boolean = false,
+    val aimGuideLevel: Int = 2,
+    val tapToAim: Boolean = true,
+    val showGuideline: Boolean = true,
+)
+
+@Serializable
+data class PlayerProfile(
+    val playerId: String = "SURGE-1001",
+    val name: String = "Player",
+    val country: String = "TR",
+    val avatarId: String = "avatar_player",
+    val coins: Long = 5000L,
+    val gems: Int = 50,
+    val xp: Long = 0L,
+    val level: Int = 1,
+    val trophies: Int = 120,
+    val wins: Int = 0,
+    val losses: Int = 0,
+    val winStreak: Int = 0,
+    val bestStreak: Int = 0,
+    val ballsPotted: Int = 0,
+    val equippedCueId: String = "classic",
+    val equippedBallSkinId: String = "classic",
+    val equippedTableSkinId: String = "classic",
+    val equippedChalkId: String = "classic",
+    val ownedCues: List<String> = listOf("classic"),
+    val ownedBallSkins: List<String> = listOf("classic"),
+    val ownedTableSkins: List<String> = listOf("classic"),
+    val ownedChalks: List<String> = listOf("classic"),
+    val missionProgress: Map<String, Int> = emptyMap(),
+    val claimedMissions: List<String> = emptyList(),
+    val lastSpinDay: Long = 0L,
+    val dailyClaimDay: Int = 0,
+    val clubId: String? = null,
+    val vipActive: Boolean = false,
+    val profileCreated: Boolean = true,
+    val tutorialDone: Boolean = false,
+    val settings: Settings = Settings(),
+)
+
+object PlayerRepository {
+    private const val PREFS_NAME = "ballsurge_prefs"
+    private const val KEY_PROFILE = "player_profile_json"
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
+
+    private var prefs: SharedPreferences? = null
+
+    private val _profile = MutableStateFlow(PlayerProfile())
+    val profile: StateFlow<PlayerProfile> = _profile.asStateFlow()
+
+    fun init(context: Context) {
+        val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs = sp
+        val raw = sp.getString(KEY_PROFILE, null)
+        if (!raw.isNullOrBlank()) {
+            runCatching { json.decodeFromString<PlayerProfile>(raw) }
+                .onSuccess { loaded -> _profile.value = loaded }
+        }
+    }
+
+    private fun persist(p: PlayerProfile) {
+        val sp = prefs ?: return
+        runCatching {
+            sp.edit().putString(KEY_PROFILE, json.encodeToString(p)).apply()
+        }
+    }
+
+    fun update(transform: (PlayerProfile) -> PlayerProfile) {
+        val updated = transform(_profile.value)
+        _profile.value = updated
+        persist(updated)
+    }
+
+    fun updateSettings(transform: (Settings) -> Settings) {
+        update { it.copy(settings = transform(it.settings)) }
+    }
+
+    fun addCoins(delta: Long) {
+        update { it.copy(coins = (it.coins + delta).coerceAtLeast(0L)) }
+    }
+
+    fun addGems(delta: Int) {
+        update { it.copy(gems = (it.gems + delta).coerceAtLeast(0)) }
+    }
+
+    fun recordMatchResult(won: Boolean, stake: Long, prize: Long, ballsPotted: Int) {
+        update { p ->
+            val netCoins = if (won) prize - stake else -stake
+            val nextCoins = (p.coins + netCoins).coerceAtLeast(0L)
+            val nextWins = if (won) p.wins + 1 else p.wins
+            val nextLosses = if (won) p.losses else p.losses + 1
+            val nextStreak = if (won) p.winStreak + 1 else 0
+            val nextBestStreak = maxOf(p.bestStreak, nextStreak)
+            val nextTrophies = (p.trophies + if (won) 28 else -12).coerceAtLeast(0)
+            val gainedXp = (if (won) 65L else 25L) + (ballsPotted.coerceAtLeast(0) * 5L)
+
+            var nextXp = p.xp + gainedXp
+            var nextLevel = p.level
+            while (nextXp >= Catalog.xpForLevel(nextLevel)) {
+                nextXp -= Catalog.xpForLevel(nextLevel)
+                nextLevel += 1
+            }
+
+            val progress = p.missionProgress.toMutableMap()
+            val potted = ballsPotted.coerceAtLeast(0)
+            progress["play_5"] = (progress["play_5"] ?: 0) + 1
+            progress["pot_10"] = (progress["pot_10"] ?: 0) + potted
+            progress["pot_25"] = (progress["pot_25"] ?: 0) + potted
+            if (won) {
+                progress["win_1"] = (progress["win_1"] ?: 0) + 1
+                progress["win_3"] = (progress["win_3"] ?: 0) + 1
+            }
+            progress["streak_2"] = maxOf(progress["streak_2"] ?: 0, nextStreak)
+
+            p.copy(
+                coins = nextCoins,
+                xp = nextXp,
+                level = nextLevel,
+                trophies = nextTrophies,
+                wins = nextWins,
+                losses = nextLosses,
+                winStreak = nextStreak,
+                bestStreak = nextBestStreak,
+                ballsPotted = p.ballsPotted + potted,
+                missionProgress = progress,
+            )
+        }
+    }
+
+    fun buyCue(cue: CueDef): Boolean {
+        val p = _profile.value
+        if (cue.id in p.ownedCues) {
+            equipCue(cue.id)
+            return true
+        }
+        val canBuyWithGems = cue.priceGems > 0 && p.gems >= cue.priceGems && cue.priceCoins <= 0L
+        val canBuyWithCoins = cue.priceCoins > 0L && p.coins >= cue.priceCoins
+        val canBuyFallbackGems = cue.priceGems > 0 && p.gems >= cue.priceGems
+        return when {
+            cue.priceCoins == 0L && cue.priceGems == 0 -> {
+                update {
+                    it.copy(
+                        ownedCues = (it.ownedCues + cue.id).distinct(),
+                        equippedCueId = cue.id,
+                    )
+                }
+                true
+            }
+            canBuyWithCoins -> {
+                update {
+                    it.copy(
+                        coins = it.coins - cue.priceCoins,
+                        ownedCues = (it.ownedCues + cue.id).distinct(),
+                        equippedCueId = cue.id,
+                    )
+                }
+                true
+            }
+            canBuyWithGems || canBuyFallbackGems -> {
+                update {
+                    it.copy(
+                        gems = it.gems - cue.priceGems,
+                        ownedCues = (it.ownedCues + cue.id).distinct(),
+                        equippedCueId = cue.id,
+                    )
+                }
+                true
+            }
+            else -> false
+        }
+    }
+
+    fun equipCue(id: String) {
+        update { p ->
+            if (id in p.ownedCues) p.copy(equippedCueId = id) else p
+        }
+    }
+
+    fun buyBallSkin(skin: BallSkin): Boolean {
+        val p = _profile.value
+        if (skin.id in p.ownedBallSkins) {
+            equipBallSkin(skin.id)
+            return true
+        }
+        return when {
+            skin.priceCoins == 0L && skin.priceGems == 0 -> {
+                update {
+                    it.copy(
+                        ownedBallSkins = (it.ownedBallSkins + skin.id).distinct(),
+                        equippedBallSkinId = skin.id,
+                    )
+                }
+                true
+            }
+            skin.priceCoins > 0L && p.coins >= skin.priceCoins -> {
+                update {
+                    it.copy(
+                        coins = it.coins - skin.priceCoins,
+                        ownedBallSkins = (it.ownedBallSkins + skin.id).distinct(),
+                        equippedBallSkinId = skin.id,
+                    )
+                }
+                true
+            }
+            skin.priceGems > 0 && p.gems >= skin.priceGems -> {
+                update {
+                    it.copy(
+                        gems = it.gems - skin.priceGems,
+                        ownedBallSkins = (it.ownedBallSkins + skin.id).distinct(),
+                        equippedBallSkinId = skin.id,
+                    )
+                }
+                true
+            }
+            else -> false
+        }
+    }
+
+    fun equipBallSkin(id: String) {
+        update { p ->
+            if (id in p.ownedBallSkins) p.copy(equippedBallSkinId = id) else p
+        }
+    }
+
+    fun buyTableSkin(skin: TableSkin): Boolean {
+        val p = _profile.value
+        if (skin.id in p.ownedTableSkins) {
+            equipTableSkin(skin.id)
+            return true
+        }
+        return when {
+            skin.priceCoins == 0L && skin.priceGems == 0 -> {
+                update {
+                    it.copy(
+                        ownedTableSkins = (it.ownedTableSkins + skin.id).distinct(),
+                        equippedTableSkinId = skin.id,
+                    )
+                }
+                true
+            }
+            skin.priceCoins > 0L && p.coins >= skin.priceCoins -> {
+                update {
+                    it.copy(
+                        coins = it.coins - skin.priceCoins,
+                        ownedTableSkins = (it.ownedTableSkins + skin.id).distinct(),
+                        equippedTableSkinId = skin.id,
+                    )
+                }
+                true
+            }
+            skin.priceGems > 0 && p.gems >= skin.priceGems -> {
+                update {
+                    it.copy(
+                        gems = it.gems - skin.priceGems,
+                        ownedTableSkins = (it.ownedTableSkins + skin.id).distinct(),
+                        equippedTableSkinId = skin.id,
+                    )
+                }
+                true
+            }
+            else -> false
+        }
+    }
+
+    fun equipTableSkin(id: String) {
+        update { p ->
+            if (id in p.ownedTableSkins) p.copy(equippedTableSkinId = id) else p
+        }
+    }
+
+    fun buyChalk(chalk: ChalkDef): Boolean {
+        val p = _profile.value
+        if (chalk.id in p.ownedChalks) {
+            equipChalk(chalk.id)
+            return true
+        }
+        if (chalk.priceCoins > p.coins) return false
+        update {
+            it.copy(
+                coins = it.coins - chalk.priceCoins,
+                ownedChalks = (it.ownedChalks + chalk.id).distinct(),
+                equippedChalkId = chalk.id,
+            )
+        }
+        return true
+    }
+
+    fun equipChalk(id: String) {
+        update { p ->
+            if (id in p.ownedChalks) p.copy(equippedChalkId = id) else p
+        }
+    }
+
+    fun claimMission(mission: DailyMission): Boolean {
+        val p = _profile.value
+        if (mission.id in p.claimedMissions) return false
+        val current = p.missionProgress[mission.id] ?: 0
+        if (current < mission.target) return false
+        update { cur ->
+            var nextXp = cur.xp + mission.rewardXp
+            var nextLevel = cur.level
+            while (nextXp >= Catalog.xpForLevel(nextLevel)) {
+                nextXp -= Catalog.xpForLevel(nextLevel)
+                nextLevel += 1
+            }
+            cur.copy(
+                coins = cur.coins + mission.rewardCoins,
+                xp = nextXp,
+                level = nextLevel,
+                claimedMissions = (cur.claimedMissions + mission.id).distinct(),
+            )
+        }
+        return true
+    }
+
+    fun spinWheelReward(coins: Long, gems: Int) {
+        val today = System.currentTimeMillis() / 86_400_000L
+        update {
+            it.copy(
+                coins = (it.coins + coins).coerceAtLeast(0L),
+                gems = (it.gems + gems).coerceAtLeast(0),
+                lastSpinDay = today,
+            )
+        }
+    }
+
+    fun claimDailyReward(coins: Long, gems: Int) {
+        update {
+            it.copy(
+                coins = (it.coins + coins).coerceAtLeast(0L),
+                gems = (it.gems + gems).coerceAtLeast(0),
+                dailyClaimDay = (it.dailyClaimDay % 7) + 1,
+            )
+        }
+    }
+}

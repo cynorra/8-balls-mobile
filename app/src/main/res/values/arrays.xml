@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="emotes">
+        <item>🎯 Nice Shot</item>
+        <item>🔥 Amazing</item>
+        <item>😂 Oops</item>
+        <item>👏 Good Game</item>
+        <item>😎 Bring It</item>
+        <item>💥 What a Break!</item>
+    </string-array>
+</resources>
