@@ -11,6 +11,8 @@ import android.os.VibratorManager
 import androidx.annotation.RawRes
 import androidx.annotation.StringRes
 import com.rork.ballsurge.R
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 
 data class MusicTrack(
     val id: String,
@@ -80,9 +82,6 @@ enum class Voice(@RawRes val resId: Int) {
     UNSTOPPABLE(R.raw.vo_unstoppable),
     PERFECT_BREAK(R.raw.vo_perfect_break),
 }
-
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executors
 
 object SoundManager {
     private var appContext: Context? = null
