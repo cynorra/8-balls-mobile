@@ -392,8 +392,8 @@ fun InviteShareScreen(onBack: () -> Unit) {
                             .clip(RoundedCornerShape(16.dp))
                             .background(Surge.Panel)
                             .border(1.dp, Surge.Stroke, RoundedCornerShape(16.dp))
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -436,7 +436,7 @@ fun InviteShareScreen(onBack: () -> Unit) {
                                         if (unlocked && !claimed) Surge.Gold else Surge.Stroke,
                                         RoundedCornerShape(10.dp),
                                     )
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {

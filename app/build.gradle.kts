@@ -14,7 +14,7 @@ android {
         minSdk = 24
         targetSdk = 36
         versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1)
-        versionName = "1.9.0"
+        versionName = "2.0.0"
 
         buildConfigField("boolean", "TEST_ADS", "true")
     }
@@ -92,4 +92,5 @@ dependencies {
     implementation("com.google.android.ump:user-messaging-platform:3.1.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
+    testImplementation("junit:junit:4.13.2")
 }

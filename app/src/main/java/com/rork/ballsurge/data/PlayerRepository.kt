@@ -110,6 +110,13 @@ object PlayerRepository {
         if (!raw.isNullOrBlank()) {
             runCatching { json.decodeFromString<PlayerProfile>(raw) }
                 .onSuccess { loaded -> _profile.value = loaded }
+        } else {
+            // Generate a unique per-install referral code on first launch
+            val chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+            val suffix = (1..4).map { chars[Random.nextInt(chars.length)] }.joinToString("")
+            val fresh = PlayerProfile(referralCode = "SURGE-$suffix")
+            _profile.value = fresh
+            persist(fresh)
         }
     }
 

@@ -1313,42 +1313,46 @@ fun SettingsScreen(onBack: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
-                        text = "AUDIO & CONTROLS",
+                        text = tx("AUDIO & CONTROLS", "SES & KONTROLLER"),
                         fontFamily = SairaCondensed,
                         fontWeight = FontWeight.Black,
                         fontSize = 15.sp,
                         color = Surge.Gold,
                     )
 
-                    SettingToggleRow("Music", settings.musicEnabled) { enabled ->
+                    SettingToggleRow(tx("Music", "Müzik"), settings.musicEnabled) { enabled ->
                         PlayerRepository.updateSettings { it.copy(musicEnabled = enabled) }
                         SoundManager.setMusicEnabled(enabled, settings.musicTrackId)
                     }
-                    SettingToggleRow("Sound Effects (SFX)", settings.sfxEnabled) { enabled ->
+                    SettingToggleRow(tx("Sound Effects (SFX)", "Ses Efektleri (SFX)"), settings.sfxEnabled) { enabled ->
                         PlayerRepository.updateSettings { it.copy(sfxEnabled = enabled) }
                         SoundManager.sfxEnabled = enabled
                         if (enabled) SoundManager.play(Sfx.UI)
                     }
-                    SettingToggleRow("Vibration", settings.vibrationEnabled) { enabled ->
+                    SettingToggleRow(tx("Vibration", "Titreşim"), settings.vibrationEnabled) { enabled ->
                         PlayerRepository.updateSettings { it.copy(vibrationEnabled = enabled) }
                         SoundManager.vibrationEnabled = enabled
                         if (enabled) SoundManager.vibrate(25L)
                     }
-                    SettingToggleRow("Left-Handed Mode", settings.leftHanded) { enabled ->
+                    SettingToggleRow(tx("Left-Handed Mode", "Solak Modu"), settings.leftHanded) { enabled ->
                         PlayerRepository.updateSettings { it.copy(leftHanded = enabled) }
                         SoundManager.play(Sfx.UI)
                     }
 
                     // Aim Guide Level
                     Text(
-                        text = "AIM GUIDE LEVEL",
+                        text = tx("AIM GUIDE LEVEL", "NİŞAN KILAVUZU"),
                         fontFamily = SairaCondensed,
                         fontWeight = FontWeight.Bold,
                         fontSize = 13.sp,
                         color = Surge.TextDim,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(0 to "Minimal", 1 to "Standard", 2 to "Full").forEach { (lvl, lbl) ->
+                        listOf(
+                            0 to tx("Minimal", "Minimal"),
+                            1 to tx("Standard", "Standart"),
+                            2 to tx("Full", "Tam"),
+                        ).forEach { (lvl, lbl) ->
                             TabChip(lbl, settings.aimGuideLevel == lvl) {
                                 PlayerRepository.updateSettings { it.copy(aimGuideLevel = lvl) }
                             }
@@ -1361,7 +1365,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            text = "AIM SENSITIVITY",
+                            text = tx("AIM SENSITIVITY", "NİŞAN HASSASİYETİ"),
                             fontFamily = SairaCondensed,
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp,
