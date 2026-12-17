@@ -84,6 +84,8 @@ import com.rork.ballsurge.data.Catalog
 import com.rork.ballsurge.data.ChalkDef
 import com.rork.ballsurge.data.CueDef
 import com.rork.ballsurge.data.PlayerRepository
+import com.rork.ballsurge.data.ShareHelper
+import com.rork.ballsurge.i18n.tx
 import com.rork.ballsurge.data.Rarity
 import com.rork.ballsurge.data.TableSkin
 import com.rork.ballsurge.i18n.I18n
@@ -1147,6 +1149,31 @@ fun ProfileScreen(onBack: () -> Unit) {
                         StatTile("BEST STREAK", profile.bestStreak.toString(), Surge.Orange, Modifier.weight(1f))
                         StatTile("BALLS POTTED", profile.ballsPotted.toString(), Surge.Text, Modifier.weight(1f))
                         StatTile("TROPHIES", profile.trophies.toString(), Surge.Gold, Modifier.weight(1f))
+                    }
+
+                    val shareCtx = androidx.compose.ui.platform.LocalContext.current
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Brush.horizontalGradient(listOf(Surge.Cyan, Surge.Royal)))
+                            .clickable {
+                                SoundManager.play(Sfx.UI)
+                                ShareHelper.shareProfileCard(shareCtx, profile)
+                                if (PlayerRepository.recordSocialShare()) {
+                                    SoundManager.play(Sfx.COIN_BURST)
+                                }
+                            }
+                            .padding(vertical = 10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = tx("SHARE PROFILE CARD (SOCIAL MEDIA)", "PROFİL KARTINI PAYLAŞ (SOSYAL MEDYA)"),
+                            fontFamily = SairaCondensed,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 14.sp,
+                            color = Color.White,
+                        )
                     }
                     StatTile(
                         label = "DIVISION RANK",

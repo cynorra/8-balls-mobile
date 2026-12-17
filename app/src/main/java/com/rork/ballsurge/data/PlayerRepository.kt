@@ -10,6 +10,17 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlin.random.Random
 
+data class InviteMilestone(
+    val count: Int,
+    val titleEn: String,
+    val titleTr: String,
+    val rewardCoins: Long,
+    val rewardGems: Int,
+    val unlockCueId: String? = null,
+    val unlockTableId: String? = null,
+    val grantsVip: Boolean = false,
+)
+
 @Serializable
 data class OwnedChest(
     val id: String,
@@ -63,6 +74,12 @@ data class PlayerProfile(
     val lastDailyClaimDay: Long = 0L,
     val claimedPassTiers: List<Int> = emptyList(),
     val ownedChests: List<OwnedChest> = listOf(OwnedChest("starter_chest", "bronze", 0L)),
+    val referralCode: String = "SURGE-7842",
+    val invitedCount: Int = 0,
+    val redeemedReferralCode: String? = null,
+    val claimedInviteMilestones: List<Int> = emptyList(),
+    val lastShareRewardDay: Long = 0L,
+    val totalShares: Int = 0,
     val clubId: String? = null,
     val vipActive: Boolean = false,
     val profileCreated: Boolean = true,
@@ -428,6 +445,69 @@ object PlayerRepository {
                 gems = (it.gems + gems).coerceAtLeast(0),
                 dailyClaimDay = (it.dailyClaimDay % 7) + 1,
                 lastDailyClaimDay = today,
+            )
+        }
+        return true
+    }
+
+    val inviteMilestones: List<InviteMilestone> = listOf(
+        InviteMilestone(1, "1 Friend", "1 Arkadaş", 5_000L, 25),
+        InviteMilestone(3, "3 Friends • Cyber Cue", "3 Arkadaş • Cyber Istaka", 15_000L, 60, unlockCueId = "cyber"),
+        InviteMilestone(5, "5 Friends • Neon Table", "5 Arkadaş • Neon Masa", 40_000L, 150, unlockTableId = "neon"),
+        InviteMilestone(10, "10 Friends • VIP Crown", "10 Arkadaş • VIP Taç", 100_000L, 400, grantsVip = true),
+    )
+
+    fun canClaimDailyShareBonus(): Boolean {
+        val today = System.currentTimeMillis() / 86_400_000L
+        return _profile.value.lastShareRewardDay != today
+    }
+
+    fun recordSocialShare(): Boolean {
+        val today = System.currentTimeMillis() / 86_400_000L
+        val bonus = _profile.value.lastShareRewardDay != today
+        update { p ->
+            p.copy(
+                totalShares = p.totalShares + 1,
+                coins = if (bonus) p.coins + 1_500L else p.coins,
+                lastShareRewardDay = if (bonus) today else p.lastShareRewardDay,
+            )
+        }
+        return bonus
+    }
+
+    fun redeemReferralCode(rawCode: String): Pair<Boolean, String> {
+        val code = rawCode.trim().uppercase()
+        val cur = _profile.value
+        if (cur.redeemedReferralCode != null) {
+            return false to "Already redeemed a friend's code."
+        }
+        if (code.length < 7 || !code.startsWith("SURGE-")) {
+            return false to "Invalid code format (e.g. SURGE-1234)."
+        }
+        if (code == cur.referralCode.uppercase()) {
+            return false to "You cannot redeem your own invite code."
+        }
+        update { p ->
+            p.copy(
+                coins = p.coins + 3_000L,
+                gems = p.gems + 20,
+                redeemedReferralCode = code,
+            )
+        }
+        return true to "+3,000 Coins & +20 Gems!"
+    }
+
+    fun claimInviteMilestone(milestone: InviteMilestone): Boolean {
+        val cur = _profile.value
+        if (cur.invitedCount < milestone.count || milestone.count in cur.claimedInviteMilestones) return false
+        update { p ->
+            p.copy(
+                coins = p.coins + milestone.rewardCoins,
+                gems = p.gems + milestone.rewardGems,
+                ownedCues = if (milestone.unlockCueId != null) (p.ownedCues + milestone.unlockCueId).distinct() else p.ownedCues,
+                ownedTableSkins = if (milestone.unlockTableId != null) (p.ownedTableSkins + milestone.unlockTableId).distinct() else p.ownedTableSkins,
+                vipActive = p.vipActive || milestone.grantsVip,
+                claimedInviteMilestones = (p.claimedInviteMilestones + milestone.count).distinct(),
             )
         }
         return true

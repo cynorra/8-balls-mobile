@@ -52,7 +52,14 @@ fun AppNavigation() {
                 onOpenSettings = { navController.navigate("settings") },
                 onOpenWheel = { navController.navigate("wheel") },
                 onOpenRewards = { navController.navigate("rewards") },
+                onOpenInvite = { navController.navigate("invite") },
                 onOpenSocial = { tab -> navController.navigate("social/$tab") },
+            )
+        }
+
+        composable("invite") {
+            InviteShareScreen(
+                onBack = { navController.popBackStack() },
             )
         }
 

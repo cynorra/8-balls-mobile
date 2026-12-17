@@ -84,6 +84,8 @@ import com.rork.ballsurge.audio.Sfx
 import com.rork.ballsurge.audio.SoundManager
 import com.rork.ballsurge.data.Catalog
 import com.rork.ballsurge.data.PlayerRepository
+import com.rork.ballsurge.data.ShareHelper
+import com.rork.ballsurge.i18n.tx
 import com.rork.ballsurge.game.Ball
 import com.rork.ballsurge.game.Group
 import com.rork.ballsurge.game.MatchMode
@@ -1906,6 +1908,8 @@ private fun PauseOverlay(
     onRestart: () -> Unit,
     onForfeitAndExit: () -> Unit,
 ) {
+    var showRules by remember { mutableStateOf(false) }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1915,7 +1919,7 @@ private fun PauseOverlay(
     ) {
         Column(
             modifier = Modifier
-                .width(300.dp)
+                .width(320.dp)
                 .clip(RoundedCornerShape(22.dp))
                 .background(Surge.PanelHi)
                 .border(1.5.dp, Surge.GoldTrim.copy(alpha = 0.75f), RoundedCornerShape(22.dp))
@@ -1924,7 +1928,7 @@ private fun PauseOverlay(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
-                text = "PAUSED",
+                text = tx("PAUSED", "DURAKLATILDI"),
                 fontFamily = SairaCondensed,
                 fontWeight = FontWeight.Black,
                 fontSize = 26.sp,
@@ -1938,7 +1942,30 @@ private fun PauseOverlay(
                 color = Surge.TextDim,
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
+
+            if (showRules) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0x66060C20))
+                        .border(1.dp, Surge.Stroke, RoundedCornerShape(12.dp))
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = tx(
+                            "• Drag table to aim; hold +/- for precision.\n• Pull power bar down & release to shoot (slide sideways to cancel).\n• Tap spin ball for draw/follow/english.\n• Clear your group (1-7 or 9-15), then pot 8-Ball to win!",
+                            "• Nişan için masayı sürükle; hassas ayar için +/- basılı tut.\n• Güç çubuğunu aşağı çekip bırak (iptal için yana kaydır).\n• Falso için sağdaki beyaz topa dokun.\n• Kendi grubunu bitir, ardından 8-Topu sokup kazan!",
+                        ),
+                        fontFamily = SairaCondensed,
+                        fontSize = 12.sp,
+                        color = Surge.Text,
+                    )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+            }
 
             Button(
                 onClick = onResume,
@@ -1946,11 +1973,26 @@ private fun PauseOverlay(
                 colors = ButtonDefaults.buttonColors(containerColor = Surge.Emerald),
             ) {
                 Text(
-                    text = "RESUME MATCH",
+                    text = tx("RESUME MATCH", "DEVAM ET"),
                     fontFamily = SairaCondensed,
                     fontWeight = FontWeight.ExtraBold,
                     fontSize = 16.sp,
                     color = Color.White,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            OutlinedButton(
+                onClick = { showRules = !showRules },
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = Surge.Cyan),
+            ) {
+                Text(
+                    text = if (showRules) tx("HIDE RULES", "KURALLARI GİZLE") else tx("HOW TO PLAY", "NASIL OYNANIR"),
+                    fontFamily = SairaCondensed,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 14.sp,
                 )
             }
 
@@ -2096,7 +2138,41 @@ private fun MatchResultOverlay(
                 )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            if (won) {
+                val shareCtx = androidx.compose.ui.platform.LocalContext.current
+                val curProfile = PlayerRepository.profile.value
+                Spacer(modifier = Modifier.height(12.dp))
+                Button(
+                    onClick = {
+                        SoundManager.play(Sfx.UI)
+                        ShareHelper.shareVictoryCard(
+                            context = shareCtx,
+                            playerName = curProfile.name,
+                            salonName = ui.salon.name,
+                            prizeCoins = ui.salon.prize,
+                            ballsPotted = ui.playerPotted.size,
+                            winStreak = curProfile.winStreak,
+                            rankLabel = Catalog.rankLabel(curProfile.trophies),
+                            referralCode = curProfile.referralCode,
+                        )
+                        if (PlayerRepository.recordSocialShare()) {
+                            SoundManager.play(Sfx.COIN_BURST)
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Surge.Cyan),
+                ) {
+                    Text(
+                        text = tx("SHARE VICTORY CARD (+1.5K)", "ZAFER KARTINI PAYLAŞ (+1.5K)"),
+                        fontFamily = SairaCondensed,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 15.sp,
+                        color = Color(0xFF06101C),
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

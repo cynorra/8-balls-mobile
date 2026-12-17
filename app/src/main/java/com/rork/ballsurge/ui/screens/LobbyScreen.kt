@@ -63,6 +63,7 @@ import com.rork.ballsurge.data.Catalog
 import com.rork.ballsurge.data.ChestDef
 import com.rork.ballsurge.data.OwnedChest
 import com.rork.ballsurge.data.PlayerRepository
+import com.rork.ballsurge.i18n.tx
 import com.rork.ballsurge.ui.theme.SairaCondensed
 import com.rork.ballsurge.ui.theme.Surge
 import kotlinx.coroutines.launch
@@ -103,6 +104,7 @@ fun LobbyScreen(
     onOpenSettings: () -> Unit,
     onOpenWheel: () -> Unit,
     onOpenRewards: () -> Unit,
+    onOpenInvite: () -> Unit = {},
     onOpenSocial: (String) -> Unit,
 ) {
     val profile by PlayerRepository.profile.collectAsState()
@@ -228,7 +230,11 @@ fun LobbyScreen(
             SoundManager.play(Sfx.UI)
             onOpenRewards()
         }),
-        DockItem("PROFILE", R.drawable.rank_emblem, onClick = {
+        DockItem(tx("INVITE", "DAVET"), R.drawable.icon_gift, badge = PlayerRepository.canClaimDailyShareBonus(), onClick = {
+            SoundManager.play(Sfx.UI)
+            onOpenInvite()
+        }),
+        DockItem(tx("PROFILE", "PROFİL"), R.drawable.rank_emblem, onClick = {
             SoundManager.play(Sfx.UI)
             onOpenProfile()
         }),
@@ -357,6 +363,36 @@ fun LobbyScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    // Invite & Earn viral pill
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(
+                                Brush.horizontalGradient(listOf(Color(0xFF0A3A2A), Color(0xFF0E5A3E)))
+                            )
+                            .border(1.5.dp, Surge.Win, RoundedCornerShape(999.dp))
+                            .clickable {
+                                SoundManager.play(Sfx.UI)
+                                onOpenInvite()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Image(
+                            painter = painterResource(R.drawable.icon_gift),
+                            contentDescription = "Invite",
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Text(
+                            text = tx("INVITE +5K", "DAVET +5K"),
+                            fontFamily = SairaCondensed,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 13.sp,
+                            color = Surge.Win,
+                        )
+                    }
+
                     if (profile.ownedChests.isNotEmpty()) {
                         Row(
                             modifier = Modifier
