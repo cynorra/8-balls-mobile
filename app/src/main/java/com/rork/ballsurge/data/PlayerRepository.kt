@@ -8,6 +8,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlin.random.Random
+
+@Serializable
+data class OwnedChest(
+    val id: String,
+    val chestId: String,
+    val earnedAtMs: Long,
+)
 
 @Serializable
 data class Settings(
@@ -50,9 +58,11 @@ data class PlayerProfile(
     val missionProgress: Map<String, Int> = emptyMap(),
     val claimedMissions: List<String> = emptyList(),
     val lastSpinDay: Long = 0L,
+    val lastScratchDay: Long = 0L,
     val dailyClaimDay: Int = 0,
     val lastDailyClaimDay: Long = 0L,
     val claimedPassTiers: List<Int> = emptyList(),
+    val ownedChests: List<OwnedChest> = listOf(OwnedChest("starter_chest", "bronze", 0L)),
     val clubId: String? = null,
     val vipActive: Boolean = false,
     val profileCreated: Boolean = true,
@@ -138,6 +148,23 @@ object PlayerRepository {
             }
             progress["streak_2"] = maxOf(progress["streak_2"] ?: 0, nextStreak)
 
+            val nextChests = if (won && p.ownedChests.size < 4) {
+                val chestId = when {
+                    prize >= 100_000L -> "diamond"
+                    prize >= 10_000L -> "gold"
+                    prize >= 1_000L -> "silver"
+                    else -> "bronze"
+                }
+                val nowMs = System.currentTimeMillis()
+                p.ownedChests + OwnedChest(
+                    id = "chest_$nowMs",
+                    chestId = chestId,
+                    earnedAtMs = nowMs,
+                )
+            } else {
+                p.ownedChests
+            }
+
             p.copy(
                 coins = nextCoins,
                 xp = nextXp,
@@ -149,6 +176,7 @@ object PlayerRepository {
                 bestStreak = nextBestStreak,
                 ballsPotted = p.ballsPotted + potted,
                 missionProgress = progress,
+                ownedChests = nextChests,
             )
         }
     }
@@ -348,6 +376,42 @@ object PlayerRepository {
                 lastSpinDay = today,
             )
         }
+    }
+
+    fun openChest(ownedChestId: String): Pair<Long, Int>? {
+        val current = _profile.value
+        val owned = current.ownedChests.firstOrNull { it.id == ownedChestId } ?: return null
+        val def = Catalog.chest(owned.chestId)
+        val minC = def.minCoins.coerceAtLeast(0L)
+        val maxC = def.maxCoins.coerceAtLeast(minC)
+        val coinsWon = if (maxC > minC) Random.nextLong(minC, maxC + 1L) else minC
+        val gemsWon = def.gems.coerceAtLeast(0)
+        update { p ->
+            p.copy(
+                coins = (p.coins + coinsWon).coerceAtLeast(0L),
+                gems = (p.gems + gemsWon).coerceAtLeast(0),
+                ownedChests = p.ownedChests.filterNot { it.id == ownedChestId },
+            )
+        }
+        return Pair(coinsWon, gemsWon)
+    }
+
+    fun canScratchToday(): Boolean {
+        val today = System.currentTimeMillis() / 86_400_000L
+        return _profile.value.lastScratchDay != today
+    }
+
+    fun claimScratchReward(coins: Long, gems: Int): Boolean {
+        val today = System.currentTimeMillis() / 86_400_000L
+        if (_profile.value.lastScratchDay == today) return false
+        update {
+            it.copy(
+                coins = (it.coins + coins).coerceAtLeast(0L),
+                gems = (it.gems + gems).coerceAtLeast(0),
+                lastScratchDay = today,
+            )
+        }
+        return true
     }
 
     fun canClaimDailyToday(): Boolean {

@@ -1492,7 +1492,7 @@ private fun SettingToggleRow(
 }
 
 // ---------------------------------------------------------------------------
-// 6. WHEEL SCREEN
+// 6. LUCKY SURGE SCREEN (SPIN WHEEL + SCRATCH CARD)
 // ---------------------------------------------------------------------------
 private data class WheelWedge(
     val label: String,
@@ -1512,6 +1512,29 @@ private val WHEEL_WEDGES = listOf(
     WheelWedge("10K!", 10_000L, 0, Color(0xFFD97706)),
 )
 
+private data class ScratchTilePrize(
+    val id: String,
+    val label: String,
+    val coins: Long,
+    val gems: Int,
+    val isGem: Boolean,
+)
+
+private val SCRATCH_PRIZE_POOL = listOf(
+    ScratchTilePrize("c1000", "1,000", 1_000L, 0, false),
+    ScratchTilePrize("c2500", "2,500", 2_500L, 0, false),
+    ScratchTilePrize("c5000", "5,000", 5_000L, 0, false),
+    ScratchTilePrize("c10k", "10K!", 10_000L, 0, false),
+    ScratchTilePrize("g5", "5 GEMS", 0L, 5, true),
+    ScratchTilePrize("g15", "15 GEMS", 0L, 15, true),
+)
+
+private fun generateScratchBoard(): List<ScratchTilePrize> {
+    val winner = SCRATCH_PRIZE_POOL[Random.nextInt(SCRATCH_PRIZE_POOL.size)]
+    val decoys = SCRATCH_PRIZE_POOL.filter { it.id != winner.id }.shuffled().take(3)
+    return (listOf(winner, winner, winner) + decoys).shuffled()
+}
+
 @Composable
 fun WheelScreen(onBack: () -> Unit) {
     val profile by PlayerRepository.profile.collectAsState()
@@ -1519,6 +1542,7 @@ fun WheelScreen(onBack: () -> Unit) {
     val rotation = remember { Animatable(0f) }
     var spinning by remember { mutableStateOf(false) }
     var lastRewardText by remember { mutableStateOf<String?>(null) }
+    var selectedTab by remember { mutableStateOf("wheel") }
 
     BackHandler(enabled = spinning) {}
 
@@ -1593,7 +1617,7 @@ fun WheelScreen(onBack: () -> Unit) {
                 .padding(horizontal = 20.dp, vertical = 12.dp),
         ) {
             ScreenTopBar(
-                title = "LUCKY SPIN WHEEL",
+                title = "LUCKY SURGE",
                 coins = profile.coins,
                 gems = profile.gems,
                 onBack = { if (!spinning) onBack() },
@@ -1601,154 +1625,550 @@ fun WheelScreen(onBack: () -> Unit) {
 
             Spacer(modifier = Modifier.height(8.dp))
 
+            // Sleek 2-tab pill header
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceEvenly,
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
             ) {
-                // Wheel Canvas
-                Box(
-                    modifier = Modifier.size(260.dp),
-                    contentAlignment = Alignment.Center,
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Surge.Panel)
+                        .border(1.dp, Surge.GoldTrim.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val radius = size.minDimension / 2f - 14f
-                        val center = Offset(size.width / 2f, size.height / 2f)
-                        val sweep = 360f / WHEEL_WEDGES.size
+                    LuckySurgeTabPill(
+                        label = "SPIN WHEEL",
+                        selected = selectedTab == "wheel",
+                        enabled = !spinning,
+                        onClick = { selectedTab = "wheel" },
+                    )
+                    LuckySurgeTabPill(
+                        label = "SCRATCH CARD",
+                        selected = selectedTab == "scratch",
+                        enabled = !spinning,
+                        onClick = { selectedTab = "scratch" },
+                    )
+                }
+            }
 
-                        // Outer golden rim
-                        drawCircle(
-                            color = Surge.Gold,
-                            radius = radius + 10f,
-                            center = center,
-                        )
-                        drawCircle(
-                            color = Color(0xFF0A0F1E),
-                            radius = radius + 4f,
-                            center = center,
-                        )
+            Spacer(modifier = Modifier.height(8.dp))
 
-                        rotate(degrees = rotation.value, pivot = center) {
-                            WHEEL_WEDGES.forEachIndexed { i, wedge ->
-                                val startAngle = i * sweep
-                                drawArc(
-                                    color = wedge.color,
-                                    startAngle = startAngle,
-                                    sweepAngle = sweep,
-                                    useCenter = true,
-                                    topLeft = Offset(center.x - radius, center.y - radius),
-                                    size = Size(radius * 2f, radius * 2f),
-                                )
-                                drawArc(
-                                    color = Color(0x66FFFFFF),
-                                    startAngle = startAngle,
-                                    sweepAngle = sweep,
-                                    useCenter = true,
-                                    topLeft = Offset(center.x - radius, center.y - radius),
-                                    size = Size(radius * 2f, radius * 2f),
-                                    style = Stroke(width = 2f),
-                                )
+            if (selectedTab == "wheel") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                ) {
+                    // Wheel Canvas
+                    Box(
+                        modifier = Modifier.size(236.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val radius = size.minDimension / 2f - 14f
+                            val center = Offset(size.width / 2f, size.height / 2f)
+                            val sweep = 360f / WHEEL_WEDGES.size
 
-                                val midRad = Math.toRadians((startAngle + sweep / 2f).toDouble())
-                                val tx = center.x + (radius * 0.62f * cos(midRad)).toFloat()
-                                val ty = center.y + (radius * 0.62f * sin(midRad)).toFloat() + 8f
-                                drawIntoCanvas { canvas ->
-                                    canvas.nativeCanvas.drawText(wedge.label, tx, ty, textPaint)
+                            // Outer golden rim
+                            drawCircle(
+                                color = Surge.Gold,
+                                radius = radius + 10f,
+                                center = center,
+                            )
+                            drawCircle(
+                                color = Color(0xFF0A0F1E),
+                                radius = radius + 4f,
+                                center = center,
+                            )
+
+                            rotate(degrees = rotation.value, pivot = center) {
+                                WHEEL_WEDGES.forEachIndexed { i, wedge ->
+                                    val startAngle = i * sweep
+                                    drawArc(
+                                        color = wedge.color,
+                                        startAngle = startAngle,
+                                        sweepAngle = sweep,
+                                        useCenter = true,
+                                        topLeft = Offset(center.x - radius, center.y - radius),
+                                        size = Size(radius * 2f, radius * 2f),
+                                    )
+                                    drawArc(
+                                        color = Color(0x66FFFFFF),
+                                        startAngle = startAngle,
+                                        sweepAngle = sweep,
+                                        useCenter = true,
+                                        topLeft = Offset(center.x - radius, center.y - radius),
+                                        size = Size(radius * 2f, radius * 2f),
+                                        style = Stroke(width = 2f),
+                                    )
+
+                                    val midRad = Math.toRadians((startAngle + sweep / 2f).toDouble())
+                                    val tx = center.x + (radius * 0.62f * cos(midRad)).toFloat()
+                                    val ty = center.y + (radius * 0.62f * sin(midRad)).toFloat() + 8f
+                                    drawIntoCanvas { canvas ->
+                                        canvas.nativeCanvas.drawText(wedge.label, tx, ty, textPaint)
+                                    }
                                 }
+                            }
+
+                            // Center hub
+                            drawCircle(color = Surge.Gold, radius = 24f, center = center)
+                            drawCircle(color = Color(0xFF121728), radius = 16f, center = center)
+
+                            // Top pointer triangle
+                            val pointer = Path().apply {
+                                moveTo(center.x, center.y - radius + 14f)
+                                lineTo(center.x - 14f, center.y - radius - 14f)
+                                lineTo(center.x + 14f, center.y - radius - 14f)
+                                close()
+                            }
+                            drawPath(pointer, color = Surge.Orange)
+                        }
+                    }
+
+                    // Controls & Reward Display
+                    Column(
+                        modifier = Modifier
+                            .width(280.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Surge.Panel)
+                            .border(1.dp, Surge.GoldTrim.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
+                            .padding(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = "SPIN TO WIN BIG!",
+                            fontFamily = SairaCondensed,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 22.sp,
+                            color = Surge.Gold,
+                        )
+                        Text(
+                            text = "Win up to 10,000 Chips or 15 Gems on every spin.",
+                            fontFamily = SairaCondensed,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp,
+                            color = Surge.TextDim,
+                            textAlign = TextAlign.Center,
+                        )
+
+                        lastRewardText?.let { msg ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Surge.EmeraldDeep)
+                                    .border(1.dp, Surge.Win, RoundedCornerShape(10.dp))
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = msg,
+                                    fontFamily = SairaCondensed,
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 16.sp,
+                                    color = Surge.Gold,
+                                )
                             }
                         }
 
-                        // Center hub
-                        drawCircle(color = Surge.Gold, radius = 24f, center = center)
-                        drawCircle(color = Color(0xFF121728), radius = 16f, center = center)
-
-                        // Top pointer triangle
-                        val pointer = Path().apply {
-                            moveTo(center.x, center.y - radius + 14f)
-                            lineTo(center.x - 14f, center.y - radius - 14f)
-                            lineTo(center.x + 14f, center.y - radius - 14f)
-                            close()
-                        }
-                        drawPath(pointer, color = Surge.Orange)
-                    }
-                }
-
-                // Controls & Reward Display
-                Column(
-                    modifier = Modifier
-                        .width(280.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(Surge.Panel)
-                        .border(1.dp, Surge.GoldTrim.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
-                        .padding(18.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Text(
-                        text = "SPIN TO WIN BIG!",
-                        fontFamily = SairaCondensed,
-                        fontWeight = FontWeight.Black,
-                        fontSize = 22.sp,
-                        color = Surge.Gold,
-                    )
-                    Text(
-                        text = "Win up to 10,000 Chips or 15 Gems on every spin.",
-                        fontFamily = SairaCondensed,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 14.sp,
-                        color = Surge.TextDim,
-                        textAlign = TextAlign.Center,
-                    )
-
-                    lastRewardText?.let { msg ->
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Surge.EmeraldDeep)
-                                .border(1.dp, Surge.Win, RoundedCornerShape(10.dp))
-                                .padding(vertical = 8.dp),
+                                .height(46.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (spinning) Brush.horizontalGradient(listOf(Color(0xFF2B3247), Color(0xFF2B3247)))
+                                    else Brush.horizontalGradient(listOf(Surge.OrangeDeep, Surge.Orange, Surge.Gold))
+                                )
+                                .clickable(enabled = !spinning) {
+                                    triggerSpin(costGems = if (hasFreeSpin) 0 else 5)
+                                },
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                text = msg,
+                                text = when {
+                                    spinning -> "SPINNING..."
+                                    hasFreeSpin -> "FREE DAILY SPIN"
+                                    else -> "SPIN AGAIN • 5 GEMS"
+                                },
                                 fontFamily = SairaCondensed,
                                 fontWeight = FontWeight.Black,
                                 fontSize = 16.sp,
-                                color = Surge.Gold,
+                                color = if (spinning) Surge.TextDim else Color(0xFF1A0B00),
                             )
                         }
                     }
+                }
+            } else {
+                LuckyScratchCardPanel(
+                    gems = profile.gems,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                )
+            }
+        }
+    }
+}
 
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(46.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(
-                                if (spinning) Brush.horizontalGradient(listOf(Color(0xFF2B3247), Color(0xFF2B3247)))
-                                else Brush.horizontalGradient(listOf(Surge.OrangeDeep, Surge.Orange, Surge.Gold))
-                            )
-                            .clickable(enabled = !spinning) {
-                                triggerSpin(costGems = if (hasFreeSpin) 0 else 5)
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = when {
-                                spinning -> "SPINNING..."
-                                hasFreeSpin -> "FREE DAILY SPIN"
-                                else -> "SPIN AGAIN • 5 GEMS"
-                            },
-                            fontFamily = SairaCondensed,
-                            fontWeight = FontWeight.Black,
-                            fontSize = 16.sp,
-                            color = if (spinning) Surge.TextDim else Color(0xFF1A0B00),
+@Composable
+private fun LuckySurgeTabPill(
+    label: String,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(
+                if (selected) {
+                    Brush.horizontalGradient(listOf(Surge.OrangeDeep, Surge.Orange, Surge.Gold))
+                } else {
+                    Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
+                },
+            )
+            .clickable(enabled = enabled) {
+                SoundManager.play(Sfx.UI)
+                onClick()
+            }
+            .padding(horizontal = 20.dp, vertical = 5.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            fontFamily = SairaCondensed,
+            fontWeight = FontWeight.Black,
+            fontSize = 13.sp,
+            letterSpacing = 0.8.sp,
+            color = if (selected) Color(0xFF1A0B00) else Surge.TextDim,
+        )
+    }
+}
+
+@Composable
+private fun LuckyScratchCardPanel(
+    gems: Int,
+    modifier: Modifier = Modifier,
+) {
+    val profile by PlayerRepository.profile.collectAsState()
+    val canScratchFree = remember(profile) { PlayerRepository.canScratchToday() }
+
+    var board by remember { mutableStateOf(generateScratchBoard()) }
+    var scratched by remember { mutableStateOf(emptySet<Int>()) }
+    var activeCardReady by remember { mutableStateOf(canScratchFree) }
+    var isPaidExtraCard by remember { mutableStateOf(false) }
+    var cardCompleted by remember { mutableStateOf(false) }
+    var matchedPrizeId by remember { mutableStateOf<String?>(null) }
+    var statusBanner by remember { mutableStateOf<String?>(null) }
+
+    fun unlockPaidCard() {
+        if (gems < 10) {
+            SoundManager.play(Sfx.FOUL)
+            statusBanner = "Not enough Gems! Need 10 Gems."
+            return
+        }
+        PlayerRepository.addGems(-10)
+        SoundManager.play(Sfx.PURCHASE)
+        board = generateScratchBoard()
+        scratched = emptySet()
+        activeCardReady = true
+        isPaidExtraCard = true
+        cardCompleted = false
+        matchedPrizeId = null
+        statusBanner = null
+    }
+
+    fun onTileTap(index: Int) {
+        if (!activeCardReady) {
+            SoundManager.play(Sfx.UI)
+            statusBanner = "Daily free card used! Tap EXTRA CARD (10 Gems) to play."
+            return
+        }
+        if (cardCompleted || index in scratched) return
+
+        SoundManager.play(Sfx.SCRATCH_CARD)
+        val nextScratched = scratched + index
+        scratched = nextScratched
+
+        // Check for 3 matching revealed prizes or all 6 scratched
+        val revealedCounts = nextScratched
+            .map { board[it] }
+            .groupingBy { it.id }
+            .eachCount()
+        val matchEntry = revealedCounts.entries.firstOrNull { it.value >= 3 }
+        val allRevealed = nextScratched.size >= board.size
+
+        if (matchEntry != null || allRevealed) {
+            val wonPrize = if (matchEntry != null) {
+                board.first { it.id == matchEntry.key }
+            } else {
+                board.maxBy { it.coins + it.gems * 500L }
+            }
+            cardCompleted = true
+            matchedPrizeId = wonPrize.id
+            val claimed = PlayerRepository.claimScratchReward(wonPrize.coins, wonPrize.gems)
+            if (!claimed && isPaidExtraCard) {
+                if (wonPrize.coins > 0L) PlayerRepository.addCoins(wonPrize.coins)
+                if (wonPrize.gems > 0) PlayerRepository.addGems(wonPrize.gems)
+            }
+            SoundManager.play(Sfx.COIN_BURST)
+            statusBanner = if (wonPrize.isGem) {
+                "🎉 GRAND PRIZE: +${wonPrize.gems} GEMS!"
+            } else {
+                "🎉 GRAND PRIZE: +${Catalog.formatChips(wonPrize.coins)} CHIPS!"
+            }
+        }
+    }
+
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
+    ) {
+        // 3x2 Golden Foil Scratch Grid
+        Column(
+            modifier = Modifier
+                .width(340.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(
+                    Brush.verticalGradient(listOf(Color(0xFF1D1A12), Color(0xFF111629))),
+                )
+                .border(1.5.dp, Surge.GoldTrim.copy(alpha = 0.75f), RoundedCornerShape(18.dp))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            for (row in 0 until 2) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    for (col in 0 until 3) {
+                        val idx = row * 3 + col
+                        val prize = board[idx]
+                        val isScratched = idx in scratched
+                        val isWinnerTile = cardCompleted && matchedPrizeId == prize.id
+                        ScratchFoilTile(
+                            prize = prize,
+                            isScratched = isScratched,
+                            isWinnerTile = isWinnerTile,
+                            locked = !activeCardReady,
+                            onClick = { onTileTap(idx) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(86.dp),
                         )
                     }
                 }
+            }
+        }
+
+        // Right Control & Reward Banner Card
+        Column(
+            modifier = Modifier
+                .width(268.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(Surge.Panel)
+                .border(1.dp, Surge.GoldTrim.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+                .padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = "GOLDEN SCRATCH",
+                fontFamily = SairaCondensed,
+                fontWeight = FontWeight.Black,
+                fontSize = 22.sp,
+                color = Surge.Gold,
+            )
+            Text(
+                text = "Scratch the 6 golden foil tiles! Match 3 prizes to win up to 10K Chips or 15 Gems.",
+                fontFamily = SairaCondensed,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 13.sp,
+                color = Surge.TextDim,
+                textAlign = TextAlign.Center,
+            )
+
+            statusBanner?.let { msg ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (cardCompleted) Surge.EmeraldDeep else Color(0xFF2C1B18))
+                        .border(
+                            1.dp,
+                            if (cardCompleted) Surge.Win else Surge.Orange,
+                            RoundedCornerShape(10.dp),
+                        )
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = msg,
+                        fontFamily = SairaCondensed,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 14.sp,
+                        color = if (cardCompleted) Surge.Gold else Color.White,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+
+            if (activeCardReady && !cardCompleted) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF14213A))
+                        .border(1.dp, Surge.Cyan.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "SCRATCHED ${scratched.size} / 6 — TAP TILES!",
+                        fontFamily = SairaCondensed,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 13.sp,
+                        color = Surge.Cyan,
+                    )
+                }
+            } else if (canScratchFree && !cardCompleted) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            Brush.horizontalGradient(listOf(Surge.EmeraldDeep, Surge.Emerald)),
+                        )
+                        .clickable {
+                            SoundManager.play(Sfx.UI)
+                            board = generateScratchBoard()
+                            scratched = emptySet()
+                            activeCardReady = true
+                            isPaidExtraCard = false
+                            cardCompleted = false
+                            matchedPrizeId = null
+                            statusBanner = null
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "PLAY FREE DAILY CARD",
+                        fontFamily = SairaCondensed,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 15.sp,
+                        color = Color.White,
+                    )
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            Brush.horizontalGradient(listOf(Surge.OrangeDeep, Surge.Orange, Surge.Gold)),
+                        )
+                        .clickable { unlockPaidCard() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "EXTRA CARD • 10 GEMS",
+                        fontFamily = SairaCondensed,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 15.sp,
+                        color = Color(0xFF1A0B00),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScratchFoilTile(
+    prize: ScratchTilePrize,
+    isScratched: Boolean,
+    isWinnerTile: Boolean,
+    locked: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(
+                when {
+                    isWinnerTile -> Brush.verticalGradient(listOf(Color(0xFF3E2D07), Color(0xFF1E1706)))
+                    isScratched -> Brush.verticalGradient(listOf(Color(0xFF152038), Color(0xFF0E1526)))
+                    locked -> Brush.linearGradient(listOf(Color(0xFF4A3D22), Color(0xFF2B2416)))
+                    else -> Brush.linearGradient(
+                        listOf(Color(0xFFFFD86F), Color(0xFFE09F24), Color(0xFFB77211), Color(0xFFF6C445)),
+                    )
+                },
+            )
+            .border(
+                width = if (isWinnerTile) 2.dp else 1.2.dp,
+                color = when {
+                    isWinnerTile -> Surge.Gold
+                    isScratched -> Surge.Stroke
+                    locked -> Surge.GoldTrim.copy(alpha = 0.4f)
+                    else -> Color(0xFFFFF1B8)
+                },
+                shape = RoundedCornerShape(14.dp),
+            )
+            .clickable(onClick = onClick)
+            .padding(6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (isScratched) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Image(
+                    painter = painterResource(if (prize.isGem) R.drawable.icon_gem else R.drawable.icon_coin),
+                    contentDescription = prize.label,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.size(30.dp),
+                )
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = prize.label,
+                    fontFamily = SairaCondensed,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 14.sp,
+                    color = if (prize.isGem) Surge.Cyan else Surge.Gold,
+                    maxLines = 1,
+                )
+            }
+        } else {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.shop_daily_chest),
+                    contentDescription = "Scratch Tile",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.size(34.dp),
+                )
+                Text(
+                    text = if (locked) "LOCKED" else "SCRATCH",
+                    fontFamily = SairaCondensed,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 11.sp,
+                    letterSpacing = 0.6.sp,
+                    color = if (locked) Surge.TextDim else Color(0xFF2E1700),
+                )
             }
         }
     }

@@ -51,6 +51,15 @@ data class Particle(
     val radius: Float,
 )
 
+data class ImpactRipple(
+    val x: Float,
+    val y: Float,
+    val radius: Float,
+    val maxRadius: Float,
+    val color: Long,
+    val alpha: Float,
+)
+
 data class MatchUi(
     val salon: SalonDef,
     val mode: MatchMode,
@@ -82,6 +91,13 @@ data class MatchUi(
     val shotNumber: Int,
     val playerEmote: String?,
     val opponentEmote: String?,
+    val pocketedOrder: List<Int> = emptyList(),
+    val cueStrikeAnim: Float = 0f,
+    val cueStrikeAngle: Float = 0f,
+    val cueStrikeX: Float = 0f,
+    val cueStrikeY: Float = 0f,
+    val canUndoPractice: Boolean = false,
+    val impactRipples: List<ImpactRipple> = emptyList(),
 )
 
 class MatchViewModel : ViewModel() {
@@ -98,6 +114,17 @@ class MatchViewModel : ViewModel() {
 
     @Volatile
     private var isPaused: Boolean = false
+
+    private data class PracticeSnapshot(
+        val balls: List<Ball>,
+        val playerPotted: List<Int>,
+        val pocketedOrder: List<Int>,
+        val shotNumber: Int,
+        val aimAngle: Float,
+        val isBreakShot: Boolean,
+    )
+
+    private var practiceSnapshot: PracticeSnapshot? = null
 
     private var activeCue: CueDef = Catalog.cue(PlayerRepository.profile.value.equippedCueId)
     private var playerTotalBallsPotted: Int = 0
@@ -175,6 +202,7 @@ class MatchViewModel : ViewModel() {
 
         playerTotalBallsPotted = 0
         resultRecorded = false
+        practiceSnapshot = null
         resetShotTracking()
 
         val initialAim = 0f
@@ -350,6 +378,52 @@ class MatchViewModel : ViewModel() {
         scheduleBannerClear(2200L)
     }
 
+    fun undoLastPracticeShot() {
+        val state = _ui.value
+        if (state.mode != MatchMode.PRACTICE) return
+        val snap = practiceSnapshot ?: return
+
+        simJob?.cancel()
+        timerJob?.cancel()
+        botJob?.cancel()
+
+        val restoredBalls = snap.balls.map { it.cloneState() }
+        practiceSnapshot = null
+        resetShotTracking()
+
+        val restoredPhase = if (snap.isBreakShot) Phase.BREAK else Phase.AIMING
+        val eightReady = isEightReady(restoredBalls, Group.OPEN, MatchMode.PRACTICE)
+        val preview = PoolPhysics.computeAim(restoredBalls, snap.aimAngle, Group.OPEN, eightReady)
+
+        _ui.update {
+            it.copy(
+                phase = restoredPhase,
+                balls = restoredBalls,
+                playerTurn = true,
+                aimAngle = snap.aimAngle,
+                power = 0f,
+                pulling = false,
+                spinX = 0f,
+                spinY = 0f,
+                aimPreview = preview,
+                playerPotted = snap.playerPotted,
+                pocketedOrder = snap.pocketedOrder,
+                shotNumber = snap.shotNumber,
+                isBreakShot = snap.isBreakShot,
+                playerWon = null,
+                endReason = null,
+                particles = emptyList(),
+                impactRipples = emptyList(),
+                cueStrikeAnim = 0f,
+                canUndoPractice = false,
+                bannerText = "SHOT UNDONE — TRY AGAIN!",
+                frameTick = it.frameTick + 1L,
+            )
+        }
+        SoundManager.play(Sfx.UI)
+        scheduleBannerClear(2200L)
+    }
+
     fun sendEmote(emote: String) {
         playerEmoteJob?.cancel()
         _ui.update { it.copy(playerEmote = emote) }
@@ -382,6 +456,20 @@ class MatchViewModel : ViewModel() {
 
         val state = _ui.value
         val cue = state.balls.firstOrNull { it.number == 0 } ?: return
+
+        if (state.mode == MatchMode.PRACTICE) {
+            practiceSnapshot = PracticeSnapshot(
+                balls = state.balls.map { it.cloneState() },
+                playerPotted = state.playerPotted.toList(),
+                pocketedOrder = state.pocketedOrder.toList(),
+                shotNumber = state.shotNumber,
+                aimAngle = state.aimAngle,
+                isBreakShot = state.isBreakShot,
+            )
+        }
+
+        val strikeCueX = cue.x
+        val strikeCueY = cue.y
 
         resetShotTracking()
         shotWasBreak = state.isBreakShot
@@ -421,6 +509,11 @@ class MatchViewModel : ViewModel() {
                 aimPreview = null,
                 particles = strikeParticles.toList(),
                 shotNumber = it.shotNumber + 1,
+                cueStrikeAnim = 1f,
+                cueStrikeAngle = angleRad,
+                cueStrikeX = strikeCueX,
+                cueStrikeY = strikeCueY,
+                canUndoPractice = if (it.mode == MatchMode.PRACTICE) true else it.canUndoPractice,
                 frameTick = it.frameTick + 1L,
             )
         }
@@ -435,6 +528,9 @@ class MatchViewModel : ViewModel() {
             var prevMs = SystemClock.elapsedRealtime()
             var elapsedSimSec = 0f
             var activeParticles = _ui.value.particles.toMutableList()
+            var activeRipples = _ui.value.impactRipples.toMutableList()
+            val activePocketedOrder = _ui.value.pocketedOrder.toMutableList()
+            var cueStrike = _ui.value.cueStrikeAnim
 
             while (isActive) {
                 delay(16L)
@@ -446,6 +542,10 @@ class MatchViewModel : ViewModel() {
                 val dt = ((nowMs - prevMs) / 1000f).coerceIn(0.008f, 0.033f)
                 prevMs = nowMs
                 elapsedSimSec += dt
+
+                if (cueStrike > 0f) {
+                    cueStrike = (cueStrike - dt / CUE_STRIKE_DURATION_SEC).coerceAtLeast(0f)
+                }
 
                 val balls = _ui.value.balls
                 if (elapsedSimSec >= MAX_SHOT_DURATION_SEC) {
@@ -463,19 +563,23 @@ class MatchViewModel : ViewModel() {
                 val stillMoving = PoolPhysics.step(balls, dt, events)
 
                 for (i in events.indices) {
-                    handlePhysicsEvent(events[i], activeParticles, nowMs)
+                    handlePhysicsEvent(events[i], activeParticles, activeRipples, activePocketedOrder, nowMs)
                 }
 
                 activeParticles = stepParticles(activeParticles, dt)
+                activeRipples = stepRipples(activeRipples, dt)
 
                 _ui.update {
                     it.copy(
                         particles = activeParticles.toList(),
+                        impactRipples = activeRipples.toList(),
+                        pocketedOrder = activePocketedOrder.toList(),
+                        cueStrikeAnim = cueStrike,
                         frameTick = it.frameTick + 1L,
                     )
                 }
 
-                if (!stillMoving) {
+                if (!stillMoving && cueStrike <= 0f && activeRipples.isEmpty()) {
                     break
                 }
             }
@@ -489,6 +593,8 @@ class MatchViewModel : ViewModel() {
     private fun handlePhysicsEvent(
         event: PhysicsEvent,
         particles: MutableList<Particle>,
+        ripples: MutableList<ImpactRipple>,
+        pocketedOrder: MutableList<Int>,
         nowMs: Long,
     ) {
         when (event) {
@@ -505,6 +611,21 @@ class MatchViewModel : ViewModel() {
                     }
                     SoundManager.play(sfx, volume = vol, rate = 0.94f + random.nextFloat() * 0.12f)
                     lastSoundTickMs = nowMs
+                }
+                if (event.speed > 4f && ripples.size < MAX_RIPPLES) {
+                    val rippleColor = if (event.speed > 45f) 0xFFFACC15 else 0xFFFFFFFF
+                    val maxR = Table.R * (1.8f + (event.speed / 60f).coerceIn(0f, 1.8f))
+                    val initAlpha = (0.45f + event.speed / 120f).coerceIn(0.45f, 0.95f)
+                    ripples.add(
+                        ImpactRipple(
+                            x = event.x,
+                            y = event.y,
+                            radius = Table.R * 0.6f,
+                            maxRadius = maxR,
+                            color = rippleColor,
+                            alpha = initAlpha,
+                        ),
+                    )
                 }
                 if (event.speed > 18f) {
                     spawnBurst(
@@ -541,14 +662,38 @@ class MatchViewModel : ViewModel() {
 
             is PhysicsEvent.Pocketed -> {
                 shotPotted.add(event.ball)
+                if (ripples.size < MAX_RIPPLES) {
+                    val rippleColor = when (event.ball) {
+                        0 -> 0xFFEF4444
+                        8 -> 0xFF38BDF8
+                        else -> 0xFF34D399
+                    }
+                    ripples.add(
+                        ImpactRipple(
+                            x = event.x,
+                            y = event.y,
+                            radius = Table.R * 0.8f,
+                            maxRadius = Table.R * 3.8f,
+                            color = rippleColor,
+                            alpha = 0.95f,
+                        ),
+                    )
+                }
                 if (event.ball == 0) {
                     SoundManager.play(Sfx.SCRATCH, volume = 0.95f)
                     SoundManager.vibrate(45L)
                     spawnBurst(particles, event.x, event.y, 14, 0xFFEF4444, 16f)
                 } else {
+                    if (event.ball in 1..15 && event.ball !in pocketedOrder) {
+                        pocketedOrder.add(event.ball)
+                    }
                     SoundManager.play(Sfx.POCKET, volume = 0.95f)
                     SoundManager.vibrate(25L)
                     spawnBurst(particles, event.x, event.y, 18, ballParticleColor(event.ball), 20f)
+                    viewModelScope.launch {
+                        delay(320L)
+                        SoundManager.play(Sfx.BALL_RETURN, 0.45f)
+                    }
                 }
             }
         }
@@ -579,6 +724,7 @@ class MatchViewModel : ViewModel() {
                 } else {
                     // Respot 8-ball on legal break
                     PoolPhysics.respotBall(balls, 8)
+                    _ui.update { it.copy(pocketedOrder = it.pocketedOrder.filterNot { n -> n == 8 }) }
                 }
             } else if (shotWasEightReady) {
                 val legalEightWin = !scratched && shotFirstHit == 8
@@ -714,19 +860,21 @@ class MatchViewModel : ViewModel() {
             if (shotWasBreak && shotByPlayer) {
                 SoundManager.voice(Voice.PERFECT_BREAK)
                 callout = "PERFECT BREAK!"
-            } else if (shotByPlayer) {
+            } else if (shotByPlayer && combo >= 2) {
                 when {
-                    combo == 2 -> {
-                        SoundManager.voice(Voice.COMBO)
-                        callout = "COMBO x2!"
-                    }
-                    combo == 3 -> {
-                        SoundManager.voice(Voice.HATTRICK)
-                        callout = "HAT-TRICK!"
-                    }
-                    combo >= 4 -> {
-                        SoundManager.voice(Voice.SURGE)
-                        callout = "BALL SURGE x$combo!"
+                    combo == 2 -> SoundManager.voice(Voice.COMBO)
+                    combo == 3 -> SoundManager.voice(Voice.HATTRICK)
+                    else -> SoundManager.voice(Voice.SURGE)
+                }
+                if (state.mode == MatchMode.VS_BOT) {
+                    val bonus = 25 * combo
+                    PlayerRepository.addCoins(bonus.toLong())
+                    callout = "COMBO x$combo! +$bonus"
+                } else {
+                    callout = when {
+                        combo == 2 -> "COMBO x2!"
+                        combo == 3 -> "HAT-TRICK!"
+                        else -> "BALL SURGE x$combo!"
                     }
                 }
             }
@@ -791,6 +939,8 @@ class MatchViewModel : ViewModel() {
                 calloutText = callout,
                 comboCount = combo,
                 isBreakShot = false,
+                cueStrikeAnim = 0f,
+                impactRipples = emptyList(),
                 frameTick = it.frameTick + 1L,
             )
         }
@@ -1023,6 +1173,8 @@ class MatchViewModel : ViewModel() {
                 power = 0f,
                 pulling = false,
                 aimPreview = null,
+                cueStrikeAnim = 0f,
+                impactRipples = emptyList(),
                 bannerText = endBanner,
                 frameTick = it.frameTick + 1L,
             )
@@ -1164,6 +1316,21 @@ class MatchViewModel : ViewModel() {
         return next
     }
 
+    private fun stepRipples(ripples: List<ImpactRipple>, dt: Float): MutableList<ImpactRipple> {
+        val next = ArrayList<ImpactRipple>(ripples.size)
+        for (i in ripples.indices) {
+            val r = ripples[i]
+            val span = (r.maxRadius - Table.R * 0.6f).coerceAtLeast(1.2f)
+            val nextRadius = r.radius + (span / 0.30f) * dt
+            val progress = ((nextRadius - Table.R * 0.6f) / span).coerceIn(0f, 1f)
+            val nextAlpha = (1f - progress) * 0.9f
+            if (nextRadius < r.maxRadius && nextAlpha > 0.02f) {
+                next.add(r.copy(radius = nextRadius, alpha = nextAlpha))
+            }
+        }
+        return next
+    }
+
     private fun ballParticleColor(number: Int): Long = when (number) {
         1, 9 -> 0xFFFACC15
         2, 10 -> 0xFF2563EB
@@ -1226,6 +1393,8 @@ class MatchViewModel : ViewModel() {
     companion object {
         private const val MIN_SHOT_POWER = 0.04f
         private const val MAX_PARTICLES = 180
+        private const val MAX_RIPPLES = 24
         private const val MAX_SHOT_DURATION_SEC = 16f
+        private const val CUE_STRIKE_DURATION_SEC = 0.16f
     }
 }

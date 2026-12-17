@@ -35,11 +35,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import com.rork.ballsurge.R
 import com.rork.ballsurge.data.CueDef
 import com.rork.ballsurge.data.TableSkin
 import com.rork.ballsurge.game.AimPreview
 import com.rork.ballsurge.game.Ball
+import com.rork.ballsurge.game.ImpactRipple
 import com.rork.ballsurge.game.Particle
 import com.rork.ballsurge.game.Phase
 import com.rork.ballsurge.game.Pocket
@@ -192,7 +194,12 @@ fun PoolTableCanvas(
     aimSensitivity: Float = 1.0f,
     tapToAim: Boolean = true,
     chalkId: String = "classic",
-    ballSkinId: String = "classic"
+    ballSkinId: String = "classic",
+    cueStrikeAnim: Float = 0f,
+    cueStrikeAngle: Float = 0f,
+    cueStrikeX: Float = 0f,
+    cueStrikeY: Float = 0f,
+    impactRipples: List<ImpactRipple> = emptyList()
 ) {
     val transform = remember { TableTransform() }
     val resources = LocalContext.current.resources
@@ -347,6 +354,11 @@ fun PoolTableCanvas(
         // 4. 6 dark recessed pockets with leather lip & depth gradient
         drawPockets(transform, tableSkin)
 
+        // 4b. Expanding impact shockwave ripples on the felt
+        if (impactRipples.isNotEmpty()) {
+            drawImpactRipples(transform, impactRipples)
+        }
+
         // 8. Ball-in-hand placement zone highlight
         if (phase == Phase.BALL_IN_HAND && playerTurn) {
             drawBallInHandZone(transform, isBreakShot, pulse)
@@ -367,12 +379,40 @@ fun PoolTableCanvas(
             drawAimGuide(transform, cueBall, balls, aimPreview, cue, aimGuideLevel, pulse)
         }
 
-        // 7. Detailed cue stick
+        // 7. Detailed cue stick (animated strike follow-through or active aiming)
         val showCue = (showAim || phase == Phase.BOT_THINKING) && cueBall != null
-        if (showCue && cueBall != null) {
+        if (cueStrikeAnim > 0.01f) {
+            val strikeAlpha = cueStrikeAnim.coerceIn(0f, 1f)
+            val progress = 1f - strikeAlpha
+            val easedProgress = progress * (2f - progress)
+            val lungeUnits = 2.2f * easedProgress
             drawCueStick(
                 t = transform,
-                cueBall = cueBall,
+                anchorX = cueStrikeX,
+                anchorY = cueStrikeY,
+                aimAngle = cueStrikeAngle,
+                power = 0f,
+                pulling = false,
+                cue = cue,
+                chalkId = chalkId,
+                pulse = pulse,
+                alpha = strikeAlpha,
+                tipGapOverride = (Table.R - lungeUnits) * transform.scale
+            )
+            if (cueStrikeAnim > 0.65f) {
+                drawCueImpactFlash(
+                    t = transform,
+                    strikeX = cueStrikeX,
+                    strikeY = cueStrikeY,
+                    strikeAngle = cueStrikeAngle,
+                    cueStrikeAnim = cueStrikeAnim
+                )
+            }
+        } else if (showCue && cueBall != null) {
+            drawCueStick(
+                t = transform,
+                anchorX = cueBall.x,
+                anchorY = cueBall.y,
                 aimAngle = aimAngle,
                 power = power,
                 pulling = pulling,
@@ -685,10 +725,10 @@ private fun DrawScope.drawFeltAndMarkings(
     )
 
     // Subtle HD cloth weave texture clipped inside the felt playing area
+    val feltClip = Path().apply {
+        addRect(Rect(feltLeft, feltTop, feltLeft + feltW, feltTop + feltH))
+    }
     if (feltTexture != null) {
-        val feltClip = Path().apply {
-            addRect(Rect(feltLeft, feltTop, feltLeft + feltW, feltTop + feltH))
-        }
         clipPath(feltClip) {
             drawImage(
                 image = feltTexture,
@@ -698,6 +738,83 @@ private fun DrawScope.drawFeltAndMarkings(
                     feltH.roundToInt().coerceAtLeast(1)
                 ),
                 alpha = 0.22f
+            )
+        }
+    }
+
+    // Overhead billiard lamp studio lighting & subtle corner/rail ambient occlusion
+    clipPath(feltClip) {
+        val tableCenter = Offset(t.wx(Table.LENGTH * 0.5f), t.wy(Table.WIDTH * 0.5f))
+
+        // Broad warm chandelier studio glow across the center of the felt
+        drawOval(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFFFFF8E7).copy(alpha = 0.09f),
+                    Color(0xFFFFF3D4).copy(alpha = 0.045f),
+                    Color.Transparent
+                ),
+                center = tableCenter,
+                radius = feltW * 0.44f
+            ),
+            topLeft = Offset(feltLeft + feltW * 0.12f, feltTop + feltH * 0.10f),
+            size = Size(feltW * 0.76f, feltH * 0.80f)
+        )
+
+        // Subtle overhead rectangular pool-lamp hotspot reflection in center
+        val lampW = feltW * 0.52f
+        val lampH = feltH * 0.30f
+        drawRoundRect(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFFFFFBF0).copy(alpha = 0.065f),
+                    Color(0xFFFFF5DC).copy(alpha = 0.025f),
+                    Color.Transparent
+                ),
+                center = tableCenter,
+                radius = lampW * 0.58f
+            ),
+            topLeft = Offset(tableCenter.x - lampW * 0.5f, tableCenter.y - lampH * 0.5f),
+            size = Size(lampW, lampH),
+            cornerRadius = CornerRadius(lampH * 0.45f, lampH * 0.45f)
+        )
+
+        // Subtle outer felt vignette for chandelier falloff
+        drawRect(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color.Transparent,
+                    Color.Transparent,
+                    Color.Black.copy(alpha = 0.14f)
+                ),
+                center = tableCenter,
+                radius = feltW * 0.62f
+            ),
+            topLeft = Offset(feltLeft, feltTop),
+            size = Size(feltW, feltH)
+        )
+
+        // Corner ambient occlusion pools near the 4 rail corners
+        val cornerAoRadius = 15.5f * t.scale
+        val corners = arrayOf(
+            Offset(feltLeft, feltTop),
+            Offset(feltLeft + feltW, feltTop),
+            Offset(feltLeft, feltTop + feltH),
+            Offset(feltLeft + feltW, feltTop + feltH)
+        )
+        for (corner in corners) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color.Black.copy(alpha = 0.22f),
+                        Color.Black.copy(alpha = 0.08f),
+                        Color.Transparent
+                    ),
+                    center = corner,
+                    radius = cornerAoRadius
+                ),
+                radius = cornerAoRadius,
+                center = corner
             )
         }
     }
@@ -819,6 +936,29 @@ private fun DrawScope.drawPockets(t: TableTransform, skin: TableSkin) {
         val py = t.wy(pocket.y)
         val r = pocket.r * t.scale
 
+        // Direction from pocket toward table center for recessed depth shading
+        val dx = tableCx - pocket.x
+        val dy = tableCy - pocket.y
+        val len = hypot(dx.toDouble(), dy.toDouble()).toFloat().coerceAtLeast(1f)
+        val nx = dx / len
+        val ny = dy / len
+
+        // Subtle inner bevel shadow under the cushion nose near each pocket
+        val noseShadowCenter = Offset(px + nx * r * 0.22f, py + ny * r * 0.22f)
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color.Black.copy(alpha = 0.36f),
+                    Color.Black.copy(alpha = 0.14f),
+                    Color.Transparent
+                ),
+                center = noseShadowCenter,
+                radius = r * 1.46f
+            ),
+            radius = r * 1.46f,
+            center = noseShadowCenter
+        )
+
         // Leather outer pocket collar
         drawCircle(
             brush = Brush.radialGradient(
@@ -830,20 +970,38 @@ private fun DrawScope.drawPockets(t: TableTransform, skin: TableSkin) {
             center = Offset(px, py)
         )
 
-        // Subtle metallic accent ring around pocket lip
+        // Crisp golden/metallic pocket rim sheen catching studio light
         drawCircle(
-            color = trimBase.copy(alpha = 0.32f),
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    Color(0xFFFFEAB5).copy(alpha = 0.64f),
+                    trimBase.lighten(0.32f).copy(alpha = 0.56f),
+                    trimBase.darken(0.50f).copy(alpha = 0.42f),
+                    Color(0xFFFFF3CE).copy(alpha = 0.44f)
+                ),
+                start = Offset(px - r * 1.2f, py - r * 1.2f),
+                end = Offset(px + r * 1.2f, py + r * 1.2f)
+            ),
             radius = r * 1.24f,
             center = Offset(px, py),
-            style = Stroke(width = (0.16f * t.scale).coerceAtLeast(1f))
+            style = Stroke(width = (0.18f * t.scale).coerceAtLeast(1.1f))
         )
 
-        // Direction from pocket toward table center for recessed depth shading
-        val dx = tableCx - pocket.x
-        val dy = tableCy - pocket.y
-        val len = hypot(dx.toDouble(), dy.toDouble()).toFloat().coerceAtLeast(1f)
-        val nx = dx / len
-        val ny = dy / len
+        // Fine specular highlight along the upper-left metallic rim
+        drawCircle(
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.40f),
+                    Color(0xFFFFE8A6).copy(alpha = 0.14f),
+                    Color.Transparent
+                ),
+                start = Offset(px - r * 1.15f, py - r * 1.15f),
+                end = Offset(px + r * 0.5f, py + r * 0.5f)
+            ),
+            radius = r * 1.18f,
+            center = Offset(px, py),
+            style = Stroke(width = (0.10f * t.scale).coerceAtLeast(0.8f))
+        )
 
         // Deep recessed pocket interior
         drawCircle(
@@ -855,6 +1013,21 @@ private fun DrawScope.drawPockets(t: TableTransform, skin: TableSkin) {
                 ),
                 center = Offset(px - nx * r * 0.22f, py - ny * r * 0.22f),
                 radius = r * 1.15f
+            ),
+            radius = r * 1.02f,
+            center = Offset(px, py)
+        )
+
+        // Inner bevel shadow ring inside pocket jaw
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color.Transparent,
+                    Color.Transparent,
+                    Color.Black.copy(alpha = 0.55f)
+                ),
+                center = Offset(px + nx * r * 0.14f, py + ny * r * 0.14f),
+                radius = r * 1.04f
             ),
             radius = r * 1.02f,
             center = Offset(px, py)
@@ -1477,20 +1650,22 @@ private fun DrawScope.drawAimGuide(
 
 private fun DrawScope.drawCueStick(
     t: TableTransform,
-    cueBall: Ball,
+    anchorX: Float,
+    anchorY: Float,
     aimAngle: Float,
     power: Float,
     pulling: Boolean,
     cue: CueDef,
     chalkId: String,
     pulse: Float,
-    alpha: Float
+    alpha: Float,
+    tipGapOverride: Float? = null
 ) {
-    val cb = Offset(t.wx(cueBall.x), t.wy(cueBall.y))
+    val cb = Offset(t.wx(anchorX), t.wy(anchorY))
     val deg = (aimAngle * 180.0 / PI).toFloat()
 
     val clampedPower = power.coerceIn(0f, 1f)
-    val tipGap = (Table.R + 0.95f + clampedPower * 14.5f) * t.scale
+    val tipGap = tipGapOverride ?: ((Table.R + 0.95f + clampedPower * 14.5f) * t.scale)
     val cueLen = 54f * t.scale
 
     val tipLen = 0.60f * t.scale
@@ -1741,6 +1916,104 @@ private fun DrawScope.drawParticles(t: TableTransform, particles: List<Particle>
             color = Color.White.copy(alpha = alpha * 0.88f),
             radius = rPx * 0.65f,
             center = center
+        )
+    }
+}
+
+private fun DrawScope.drawCueImpactFlash(
+    t: TableTransform,
+    strikeX: Float,
+    strikeY: Float,
+    strikeAngle: Float,
+    cueStrikeAnim: Float
+) {
+    val intensity = ((cueStrikeAnim - 0.65f) / 0.35f).coerceIn(0f, 1f)
+    if (intensity <= 0.01f) return
+
+    val center = Offset(t.wx(strikeX), t.wy(strikeY))
+    val flashR = (1.5f + 1.6f * (1f - intensity)) * t.scale
+    val deg = (strikeAngle * 180.0 / PI).toFloat()
+
+    // Soft warm white/gold radial burst at the impact point
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.92f * intensity),
+                Color(0xFFFFD86B).copy(alpha = 0.62f * intensity),
+                Color(0xFFFFB300).copy(alpha = 0.18f * intensity),
+                Color.Transparent
+            ),
+            center = center,
+            radius = flashR
+        ),
+        radius = flashR,
+        center = center
+    )
+
+    // Crisp directional impact flare aligned with the cue strike
+    rotate(degrees = deg, pivot = center) {
+        val flareHalf = flashR * 0.95f
+        val flareStroke = (0.20f * t.scale).coerceAtLeast(1.6f)
+        drawLine(
+            brush = Brush.horizontalGradient(
+                colors = listOf(
+                    Color.Transparent,
+                    Color.White.copy(alpha = 0.85f * intensity),
+                    Color(0xFFFFE082).copy(alpha = 0.65f * intensity),
+                    Color.Transparent
+                ),
+                startX = center.x - flareHalf,
+                endX = center.x + flareHalf
+            ),
+            start = Offset(center.x - flareHalf, center.y),
+            end = Offset(center.x + flareHalf, center.y),
+            strokeWidth = flareStroke,
+            cap = StrokeCap.Round
+        )
+        val crossHalf = flashR * 0.55f
+        drawLine(
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    Color.Transparent,
+                    Color.White.copy(alpha = 0.78f * intensity),
+                    Color.Transparent
+                ),
+                startY = center.y - crossHalf,
+                endY = center.y + crossHalf
+            ),
+            start = Offset(center.x, center.y - crossHalf),
+            end = Offset(center.x, center.y + crossHalf),
+            strokeWidth = (flareStroke * 0.8f).coerceAtLeast(1.2f),
+            cap = StrokeCap.Round
+        )
+    }
+}
+
+private fun DrawScope.drawImpactRipples(t: TableTransform, ripples: List<ImpactRipple>) {
+    val ringStrokeWidth = 2.2f.dp.toPx()
+    val glowStrokeWidth = 5.2f.dp.toPx()
+    for (ripple in ripples) {
+        val alpha = ripple.alpha.coerceIn(0f, 1f)
+        val rPx = ripple.radius * t.scale
+        if (alpha <= 0.01f || rPx <= 0.5f) continue
+
+        val center = Offset(t.wx(ripple.x), t.wy(ripple.y))
+        val ringColor = Color(ripple.color)
+
+        // Subtle outer glow halo around the shockwave ring
+        drawCircle(
+            color = ringColor.copy(alpha = alpha * 0.28f),
+            radius = rPx,
+            center = center,
+            style = Stroke(width = glowStrokeWidth)
+        )
+
+        // Crisp expanding glowing ring on the felt
+        drawCircle(
+            color = ringColor.copy(alpha = alpha),
+            radius = rPx,
+            center = center,
+            style = Stroke(width = ringStrokeWidth)
         )
     }
 }

@@ -1,6 +1,14 @@
 package com.rork.ballsurge.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -24,20 +32,27 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -45,9 +60,12 @@ import com.rork.ballsurge.R
 import com.rork.ballsurge.audio.Sfx
 import com.rork.ballsurge.audio.SoundManager
 import com.rork.ballsurge.data.Catalog
+import com.rork.ballsurge.data.ChestDef
+import com.rork.ballsurge.data.OwnedChest
 import com.rork.ballsurge.data.PlayerRepository
 import com.rork.ballsurge.ui.theme.SairaCondensed
 import com.rork.ballsurge.ui.theme.Surge
+import kotlinx.coroutines.launch
 
 private data class LobbyModeCard(
     val title: String,
@@ -63,7 +81,14 @@ private data class DockItem(
     val label: String,
     @DrawableRes val iconRes: Int,
     val badge: Boolean = false,
+    val badgeCount: Int = 0,
     val onClick: () -> Unit,
+)
+
+private data class ChestReveal(
+    val chest: ChestDef,
+    val coins: Long,
+    val gems: Int,
 )
 
 @Composable
@@ -85,6 +110,11 @@ fun LobbyScreen(
     val xpMax = Catalog.xpForLevel(profile.level).coerceAtLeast(1L)
     val xpFraction = (profile.xp.toFloat() / xpMax.toFloat()).coerceIn(0f, 1f)
     val rankLabel = Catalog.rankLabel(profile.trophies)
+    var showChestsDialog by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = showChestsDialog) {
+        showChestsDialog = false
+    }
 
     val hasClaimableMission = Catalog.dailyMissions.any { m ->
         m.id !in profile.claimedMissions && (profile.missionProgress[m.id] ?: 0) >= m.target
@@ -185,6 +215,10 @@ fun LobbyScreen(
         DockItem("CUSTOMIZE", R.drawable.tile_balls, onClick = {
             SoundManager.play(Sfx.UI)
             onOpenCustomize()
+        }),
+        DockItem("CHESTS", R.drawable.chest_gold, badgeCount = profile.ownedChests.size, onClick = {
+            SoundManager.play(Sfx.UI)
+            showChestsDialog = true
         }),
         DockItem("SPIN WHEEL", R.drawable.shop_spin_wheel, badge = freeSpinAvailable, onClick = {
             SoundManager.play(Sfx.UI)
@@ -318,11 +352,42 @@ fun LobbyScreen(
                     }
                 }
 
-                // Right HUD: Coins, Gems, Settings
+                // Right HUD: Victory Chests badge, Coins, Gems, Settings
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    if (profile.ownedChests.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(
+                                    Brush.horizontalGradient(listOf(Color(0xFF2B1C06), Color(0xFF42290A)))
+                                )
+                                .border(1.5.dp, Surge.Gold, RoundedCornerShape(999.dp))
+                                .clickable {
+                                    SoundManager.play(Sfx.UI)
+                                    showChestsDialog = true
+                                }
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Image(
+                                painter = painterResource(R.drawable.chest_gold),
+                                contentDescription = "Victory Chests",
+                                modifier = Modifier.size(22.dp),
+                            )
+                            Text(
+                                text = "${profile.ownedChests.size} READY",
+                                fontFamily = SairaCondensed,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 13.sp,
+                                color = Surge.Gold,
+                            )
+                        }
+                    }
+
                     // Coins pill with + button
                     Row(
                         modifier = Modifier
@@ -448,6 +513,22 @@ fun LobbyScreen(
                 }
             }
         }
+
+        // Interactive Victory Chests Opening Dialog
+        AnimatedVisibility(
+            visible = showChestsDialog,
+            enter = fadeIn() + scaleIn(initialScale = 0.92f),
+            exit = fadeOut() + scaleOut(targetScale = 0.92f),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            VictoryChestsDialog(
+                ownedChests = profile.ownedChests,
+                onDismiss = {
+                    SoundManager.play(Sfx.UI)
+                    showChestsDialog = false
+                },
+            )
+        }
     }
 }
 
@@ -569,7 +650,26 @@ private fun DockButton(item: DockItem) {
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.size(30.dp),
             )
-            if (item.badge) {
+            if (item.badgeCount > 0) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Surge.Orange)
+                        .border(1.dp, Color.White, RoundedCornerShape(999.dp))
+                        .padding(horizontal = 4.dp, vertical = 0.5.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = item.badgeCount.toString(),
+                        fontFamily = SairaCondensed,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 9.sp,
+                        lineHeight = 10.sp,
+                        color = Color.White,
+                    )
+                }
+            } else if (item.badge) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -588,5 +688,411 @@ private fun DockButton(item: DockItem) {
             fontSize = 11.sp,
             color = Surge.Text,
         )
+    }
+}
+
+@Composable
+private fun VictoryChestsDialog(
+    ownedChests: List<OwnedChest>,
+    onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var openingChestId by remember { mutableStateOf<String?>(null) }
+    var revealedReward by remember { mutableStateOf<ChestReveal?>(null) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xCC040712))
+            .clickable(enabled = openingChestId == null) { onDismiss() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth(0.84f)
+                .fillMaxHeight(0.84f)
+                .clip(RoundedCornerShape(22.dp))
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color(0xFF131B33), Color(0xFF0A0F1F)),
+                    ),
+                )
+                .border(1.5.dp, Surge.GoldTrim.copy(alpha = 0.75f), RoundedCornerShape(22.dp))
+                .clickable(enabled = false) {}
+                .padding(16.dp),
+        ) {
+            // Dialog Header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.chest_gold),
+                        contentDescription = null,
+                        modifier = Modifier.size(32.dp),
+                    )
+                    Text(
+                        text = "VICTORY CHESTS",
+                        fontFamily = SairaCondensed,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 22.sp,
+                        letterSpacing = 1.sp,
+                        color = Surge.Gold,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Surge.Orange.copy(alpha = 0.22f))
+                            .border(1.dp, Surge.Orange, RoundedCornerShape(999.dp))
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            text = "${ownedChests.size} READY",
+                            fontFamily = SairaCondensed,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 11.sp,
+                            color = Surge.Gold,
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(Surge.PanelHi)
+                        .border(1.dp, Surge.Stroke, CircleShape)
+                        .clickable(enabled = openingChestId == null) { onDismiss() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Close",
+                        tint = Surge.Text,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            val reveal = revealedReward
+            if (reveal != null) {
+                // Celebratory Reward Reveal Card
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(
+                            Brush.radialGradient(
+                                listOf(Color(0xFF2B220C), Color(0xFF101628)),
+                            ),
+                        )
+                        .border(2.dp, Surge.Gold, RoundedCornerShape(18.dp))
+                        .padding(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Text(
+                        text = "${reveal.chest.name.uppercase()} OPENED!",
+                        fontFamily = SairaCondensed,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 22.sp,
+                        letterSpacing = 1.sp,
+                        color = Surge.Gold,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Image(
+                        painter = painterResource(reveal.chest.iconRes),
+                        contentDescription = reveal.chest.name,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.size(84.dp),
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFF1A2238))
+                                .border(1.dp, Surge.GoldTrim, RoundedCornerShape(12.dp))
+                                .padding(horizontal = 14.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Image(
+                                painter = painterResource(R.drawable.icon_coin),
+                                contentDescription = "Coins",
+                                modifier = Modifier.size(22.dp),
+                            )
+                            Text(
+                                text = "+${Catalog.formatChips(reveal.coins)} CHIPS",
+                                fontFamily = SairaCondensed,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 18.sp,
+                                color = Surge.Gold,
+                            )
+                        }
+                        if (reveal.gems > 0) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color(0xFF102438))
+                                    .border(1.dp, Surge.Cyan, RoundedCornerShape(12.dp))
+                                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Image(
+                                    painter = painterResource(R.drawable.icon_gem),
+                                    contentDescription = "Gems",
+                                    modifier = Modifier.size(22.dp),
+                                )
+                                Text(
+                                    text = "+${reveal.gems} GEMS",
+                                    fontFamily = SairaCondensed,
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 18.sp,
+                                    color = Surge.Cyan,
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                Brush.horizontalGradient(listOf(Surge.EmeraldDeep, Surge.Emerald)),
+                            )
+                            .border(1.dp, Surge.Win, RoundedCornerShape(12.dp))
+                            .clickable {
+                                SoundManager.play(Sfx.COIN_BURST)
+                                revealedReward = null
+                            }
+                            .padding(horizontal = 32.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "COLLECT",
+                            fontFamily = SairaCondensed,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 16.sp,
+                            color = Color.White,
+                        )
+                    }
+                }
+            } else if (ownedChests.isEmpty()) {
+                // Empty state
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Surge.Panel)
+                        .border(1.dp, Surge.Stroke, RoundedCornerShape(16.dp))
+                        .padding(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        listOf(
+                            R.drawable.chest_bronze,
+                            R.drawable.chest_silver,
+                            R.drawable.chest_gold,
+                            R.drawable.chest_diamond,
+                        ).forEach { res ->
+                            Image(
+                                painter = painterResource(res),
+                                contentDescription = null,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.size(54.dp),
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = "NO VICTORY CHESTS YET",
+                        fontFamily = SairaCondensed,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 19.sp,
+                        color = Color.White,
+                    )
+                    Text(
+                        text = "Win 1v1 salon matches to earn Bronze, Silver, Gold & Diamond Chests!",
+                        fontFamily = SairaCondensed,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp,
+                        color = Surge.TextDim,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            } else {
+                // Owned Chests Carousel
+                LazyRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    contentPadding = PaddingValues(horizontal = 4.dp),
+                ) {
+                    items(ownedChests, key = { it.id }) { owned ->
+                        val chestDef = Catalog.chest(owned.chestId)
+                        OwnedChestCard(
+                            ownedChest = owned,
+                            chestDef = chestDef,
+                            isOpening = openingChestId == owned.id,
+                            anyOpening = openingChestId != null,
+                            onOpen = {
+                                if (openingChestId != null) return@OwnedChestCard
+                                openingChestId = owned.id
+                                SoundManager.play(Sfx.CASE_OPEN)
+                                scope.launch {
+                                    kotlinx.coroutines.delay(460L)
+                                    val reward = PlayerRepository.openChest(owned.id)
+                                    if (reward != null) {
+                                        SoundManager.play(Sfx.RARE_REVEAL)
+                                        revealedReward = ChestReveal(
+                                            chest = chestDef,
+                                            coins = reward.first,
+                                            gems = reward.second,
+                                        )
+                                    }
+                                    openingChestId = null
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OwnedChestCard(
+    ownedChest: OwnedChest,
+    chestDef: ChestDef,
+    isOpening: Boolean,
+    anyOpening: Boolean,
+    onOpen: () -> Unit,
+) {
+    val shakeAngle = remember(ownedChest.id) { Animatable(0f) }
+    val scaleAnim = remember(ownedChest.id) { Animatable(1f) }
+
+    androidx.compose.runtime.LaunchedEffect(isOpening) {
+        if (isOpening) {
+            scaleAnim.animateTo(1.12f, animationSpec = tween(90))
+            val angles = listOf(-14f, 14f, -11f, 11f, -6f, 6f, 0f)
+            for (angle in angles) {
+                shakeAngle.animateTo(angle, animationSpec = tween(55))
+            }
+            scaleAnim.animateTo(1f, animationSpec = tween(80))
+        } else {
+            shakeAngle.snapTo(0f)
+            scaleAnim.snapTo(1f)
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .width(178.dp)
+            .fillMaxHeight()
+            .clip(RoundedCornerShape(18.dp))
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color(0xFF192340), Color(0xFF0E1426)),
+                ),
+            )
+            .border(
+                width = if (isOpening) 2.dp else 1.2.dp,
+                color = if (isOpening) Surge.Gold else Surge.GoldTrim.copy(alpha = 0.65f),
+                shape = RoundedCornerShape(18.dp),
+            )
+            .clickable(enabled = !anyOpening) { onOpen() }
+            .padding(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .background(Surge.Gold.copy(alpha = 0.18f))
+                .border(1.dp, Surge.GoldTrim.copy(alpha = 0.6f), RoundedCornerShape(6.dp))
+                .padding(horizontal = 8.dp, vertical = 2.dp),
+        ) {
+            Text(
+                text = chestDef.tier,
+                fontFamily = SairaCondensed,
+                fontWeight = FontWeight.Black,
+                fontSize = 10.sp,
+                color = Surge.Gold,
+            )
+        }
+
+        Image(
+            painter = painterResource(chestDef.iconRes),
+            contentDescription = chestDef.name,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .size(82.dp)
+                .graphicsLayer {
+                    rotationZ = shakeAngle.value
+                    scaleX = scaleAnim.value
+                    scaleY = scaleAnim.value
+                },
+        )
+
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = chestDef.name,
+                fontFamily = SairaCondensed,
+                fontWeight = FontWeight.Black,
+                fontSize = 16.sp,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "${Catalog.formatChips(chestDef.minCoins)}–${Catalog.formatChips(chestDef.maxCoins)} • +${chestDef.gems}G",
+                fontFamily = SairaCondensed,
+                fontWeight = FontWeight.Bold,
+                fontSize = 11.sp,
+                color = Surge.Cyan,
+                maxLines = 1,
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(
+                    if (isOpening) {
+                        Brush.horizontalGradient(listOf(Surge.EmeraldDeep, Surge.Emerald))
+                    } else {
+                        Brush.horizontalGradient(listOf(Surge.OrangeDeep, Surge.Orange, Surge.Gold))
+                    },
+                )
+                .padding(vertical = 7.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = if (isOpening) "OPENING..." else "TAP TO OPEN",
+                fontFamily = SairaCondensed,
+                fontWeight = FontWeight.Black,
+                fontSize = 13.sp,
+                color = if (isOpening) Color.White else Color(0xFF1A0B00),
+            )
+        }
     }
 }

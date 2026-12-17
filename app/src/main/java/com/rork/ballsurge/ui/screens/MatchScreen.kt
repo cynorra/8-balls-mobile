@@ -2,6 +2,9 @@ package com.rork.ballsurge.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -59,6 +62,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -236,6 +240,10 @@ fun MatchScreen(
                     SoundManager.play(Sfx.UI)
                     viewModel.enablePracticeBallInHand()
                 },
+                onUndo = {
+                    SoundManager.play(Sfx.UI)
+                    viewModel.undoLastPracticeShot()
+                },
                 onReRack = {
                     SoundManager.play(Sfx.UI)
                     viewModel.startMatch(salonId, MatchMode.PRACTICE)
@@ -323,8 +331,25 @@ fun MatchScreen(
                         tapToAim = profile.settings.tapToAim,
                         chalkId = profile.equippedChalkId,
                         ballSkinId = profile.equippedBallSkinId,
+                        cueStrikeAnim = ui.cueStrikeAnim,
+                        cueStrikeAngle = ui.cueStrikeAngle,
+                        cueStrikeX = ui.cueStrikeX,
+                        cueStrikeY = ui.cueStrikeY,
+                        impactRipples = ui.impactRipples,
                         modifier = Modifier.fillMaxSize(),
                     )
+
+                    // Combo Streak Badge
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = ui.comboCount >= 2 && ui.phase != Phase.MATCH_OVER,
+                        enter = fadeIn() + scaleIn(initialScale = 0.8f),
+                        exit = fadeOut() + scaleOut(targetScale = 0.8f),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 4.dp),
+                    ) {
+                        ComboStreakBadge(comboCount = ui.comboCount)
+                    }
 
                     // Ball-in-hand Confirm Chip
                     androidx.compose.animation.AnimatedVisibility(
@@ -346,6 +371,16 @@ fun MatchScreen(
                 } else {
                     sideControls()
                 }
+            }
+
+            Spacer(modifier = Modifier.height(2.dp))
+
+            // Animated Bottom Ball Return Tray
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                BallReturnTray(pocketedOrder = ui.pocketedOrder)
             }
         }
 
@@ -453,6 +488,7 @@ private fun MatchTopHud(
     playerAvatarRes: Int,
     onPauseClick: () -> Unit,
     onMoveCue: () -> Unit,
+    onUndo: () -> Unit,
     onReRack: () -> Unit,
 ) {
     val playerActive = ui.playerTurn && ui.phase != Phase.MATCH_OVER
@@ -578,6 +614,8 @@ private fun MatchTopHud(
                     PracticeStatsCard(
                         pottedCount = ui.playerPotted.size,
                         shotCount = ui.shotNumber,
+                        canUndo = ui.canUndoPractice,
+                        onUndo = onUndo,
                         onMoveCue = onMoveCue,
                         onReRack = onReRack,
                     )
@@ -626,6 +664,8 @@ private fun MatchTopHud(
 private fun PracticeStatsCard(
     pottedCount: Int,
     shotCount: Int,
+    canUndo: Boolean,
+    onUndo: () -> Unit,
     onMoveCue: () -> Unit,
     onReRack: () -> Unit,
 ) {
@@ -667,16 +707,39 @@ private fun PracticeStatsCard(
         }
 
         Row(
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (canUndo) Surge.EmeraldDeep else Color(0xFF1F273B))
+                    .border(
+                        1.dp,
+                        if (canUndo) Surge.Win.copy(alpha = 0.75f) else Surge.Stroke,
+                        RoundedCornerShape(8.dp),
+                    )
+                    .alpha(if (canUndo) 1f else 0.45f)
+                    .clickable(enabled = canUndo, onClick = onUndo)
+                    .padding(horizontal = 6.dp, vertical = 5.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "UNDO",
+                    fontFamily = SairaCondensed,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 10.sp,
+                    color = Color.White,
+                    maxLines = 1,
+                )
+            }
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
                     .background(Surge.Royal)
                     .border(1.dp, Surge.Cyan.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
                     .clickable(onClick = onMoveCue)
-                    .padding(horizontal = 7.dp, vertical = 5.dp),
+                    .padding(horizontal = 6.dp, vertical = 5.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -694,7 +757,7 @@ private fun PracticeStatsCard(
                     .background(Surge.OrangeDeep)
                     .border(1.dp, Surge.Gold.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
                     .clickable(onClick = onReRack)
-                    .padding(horizontal = 7.dp, vertical = 5.dp),
+                    .padding(horizontal = 6.dp, vertical = 5.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -706,6 +769,162 @@ private fun PracticeStatsCard(
                     maxLines = 1,
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun ComboStreakBadge(comboCount: Int) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(
+                Brush.horizontalGradient(
+                    colors = listOf(Color(0xE6B45309), Color(0xF0EA580C), Color(0xE6F59E0B)),
+                ),
+            )
+            .border(1.5.dp, Surge.Gold, RoundedCornerShape(50))
+            .padding(horizontal = 12.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = "🔥 ${comboCount}x STREAK",
+            fontFamily = SairaCondensed,
+            fontWeight = FontWeight.Black,
+            fontSize = 12.sp,
+            letterSpacing = 0.6.sp,
+            color = Color.White,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun BallReturnTray(pocketedOrder: List<Int>) {
+    Row(
+        modifier = Modifier
+            .widthIn(min = 240.dp, max = 380.dp)
+            .height(28.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xE61F273B),
+                        Color(0xF20D121F),
+                        Color(0xE6192030),
+                    ),
+                ),
+            )
+            .border(
+                width = 1.dp,
+                brush = Brush.horizontalGradient(
+                    colors = listOf(
+                        Color(0xFF3E4A66),
+                        Surge.GoldTrim.copy(alpha = 0.65f),
+                        Color(0xFF3E4A66),
+                    ),
+                ),
+                shape = RoundedCornerShape(14.dp),
+            )
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+    ) {
+        if (pocketedOrder.isEmpty()) {
+            Text(
+                text = "BALL RETURN",
+                fontFamily = SairaCondensed,
+                fontWeight = FontWeight.Bold,
+                fontSize = 10.sp,
+                letterSpacing = 1.6.sp,
+                color = Surge.TextDim.copy(alpha = 0.45f),
+                maxLines = 1,
+            )
+        } else {
+            pocketedOrder.forEach { ballNum ->
+                ReturnTrayBall(number = ballNum)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReturnTrayBall(number: Int) {
+    val popScale = remember(number) { Animatable(0.35f) }
+    LaunchedEffect(number) {
+        popScale.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessMedium,
+            ),
+        )
+    }
+
+    val baseColor = HUD_BALL_COLORS[number.coerceIn(0, HUD_BALL_COLORS.lastIndex)]
+    val isStripe = number in 9..15
+
+    Box(
+        modifier = Modifier
+            .size(20.dp)
+            .scale(popScale.value)
+            .clip(CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val r = size.minDimension * 0.5f
+            if (isStripe) {
+                drawCircle(color = Color(0xFFF6F4EC), radius = r)
+                drawRect(
+                    color = baseColor,
+                    topLeft = Offset(0f, size.height * 0.24f),
+                    size = Size(size.width, size.height * 0.52f),
+                )
+            } else {
+                drawCircle(color = baseColor, radius = r)
+            }
+            // Subtle bottom rim shading
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color.Transparent, Color(0x55000000)),
+                    center = Offset(size.width * 0.4f, size.height * 0.35f),
+                    radius = r * 1.15f,
+                ),
+                radius = r,
+            )
+            // White number badge center
+            if (number > 0) {
+                drawCircle(
+                    color = Color(0xFFF8F7F2),
+                    radius = r * 0.46f,
+                )
+            }
+            // Specular highlight
+            drawCircle(
+                color = Color.White.copy(alpha = 0.42f),
+                radius = r * 0.24f,
+                center = Offset(size.width * 0.32f, size.height * 0.26f),
+            )
+            if (number == 8) {
+                drawCircle(
+                    color = Surge.Gold.copy(alpha = 0.85f),
+                    radius = r - 0.5.dp.toPx(),
+                    style = Stroke(width = 1.dp.toPx()),
+                )
+            }
+        }
+        if (number > 0) {
+            Text(
+                text = number.toString(),
+                fontFamily = SairaCondensed,
+                fontWeight = FontWeight.Black,
+                fontSize = 8.sp,
+                lineHeight = 8.sp,
+                color = Color(0xFF11131A),
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+            )
         }
     }
 }
