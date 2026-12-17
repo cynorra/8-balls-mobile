@@ -653,7 +653,7 @@ private fun PlayStoreReviewDialog(
                 letterSpacing = 2.sp,
             )
             Text(
-                text = tx("ENJOYING 8 BALL SURGE?", "8 BALL SURGE HOŞUNA GİDİYOR MU?"),
+                text = tx("ENJOYING 8 BALL PRO?", "8 BALL BİLARDO HOŞUNA GİDİYOR MU?"),
                 fontFamily = SairaCondensed,
                 fontWeight = FontWeight.Black,
                 fontSize = 22.sp,
@@ -661,8 +661,8 @@ private fun PlayStoreReviewDialog(
             )
             Text(
                 text = tx(
-                    "We build 8 Ball Surge with love for pool fans. Your honest review on Google Play helps us improve the game and reach more players ♥",
-                    "8 Ball Surge'ü bilardo severler için büyük bir özenle geliştiriyoruz. Google Play'de samimi bir yorum bırakarak hem oyunu geliştirmemize hem de daha fazla oyuncuya ulaşmamıza destek olabilirsin ♥",
+                    "We build 8 Ball Pool: Pro Billiards with love for pool fans. Your honest review on Google Play helps us improve the game and reach more players ♥",
+                    "8 Ball Bilardo: Pro Pool'u bilardo severler için büyük bir özenle geliştiriyoruz. Google Play'de samimi bir yorum bırakarak hem oyunu geliştirmemize hem de daha fazla oyuncuya ulaşmamıza destek olabilirsin ♥",
                 ),
                 fontFamily = SairaCondensed,
                 fontWeight = FontWeight.Medium,

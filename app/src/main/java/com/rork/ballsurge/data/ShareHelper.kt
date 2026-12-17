@@ -20,7 +20,7 @@ import java.io.File
 import java.io.FileOutputStream
 
 object ShareHelper {
-    const val PLAY_STORE_URL = "https://play.google.com/store/apps/details?id=com.rork.ballsurge"
+    const val PLAY_STORE_URL = "https://play.google.com/store/apps/details?id=com.cynorra.eightball"
 
     fun copyToClipboard(context: Context, label: String, text: String, toastMsg: String) {
         runCatching {
@@ -32,11 +32,11 @@ object ShareHelper {
 
     fun buildInviteText(referralCode: String): String {
         return if (UiText.isTurkish()) {
-            "🎱 8 Ball Surge'de benimle bilardo oyna!\n" +
+            "🎱 8 Ball Bilardo: Pro Pool'da benimle bilardo oyna!\n" +
                 "Davet kodumu gir, anında 3.000 Coin + 20 Elmas kazan: $referralCode\n" +
                 "İndir: $PLAY_STORE_URL"
         } else {
-            "🎱 Challenge me in 8 Ball Surge!\n" +
+            "🎱 Challenge me in 8 Ball Pool: Pro Billiards!\n" +
                 "Use my invite code for 3,000 FREE Coins + 20 Gems: $referralCode\n" +
                 "Download: $PLAY_STORE_URL"
         }
@@ -44,11 +44,11 @@ object ShareHelper {
 
     fun buildRoomChallengeText(roomCode: String, referralCode: String): String {
         return if (UiText.isTurkish()) {
-            "🔥 8 Ball Surge 1v1 Meydan Okuma!\n" +
+            "🔥 8 Ball Bilardo 1v1 Meydan Okuma!\n" +
                 "Oda Kodu: $roomCode | Davet Kodum: $referralCode\n" +
                 "Hemen katıl: $PLAY_STORE_URL"
         } else {
-            "🔥 8 Ball Surge 1v1 Challenge!\n" +
+            "🔥 8 Ball Pool: Pro Billiards 1v1 Challenge!\n" +
                 "Room Code: $roomCode | Invite Code: $referralCode\n" +
                 "Join now: $PLAY_STORE_URL"
         }
@@ -122,7 +122,7 @@ object ShareHelper {
         val winRate = (profile.wins * 100) / total
         val rank = Catalog.rankLabel(profile.trophies)
         val bitmap = renderShareCardBitmap(
-            badge = "8 BALL SURGE • LV.${profile.level}",
+            badge = "8 BALL PRO BILLIARDS • LV.${profile.level}",
             accentColor = Color.parseColor("#22D3EE"),
             headline = profile.name.uppercase(),
             subtitle = "$rank • ${profile.trophies} TROPHIES",
@@ -300,7 +300,7 @@ object ShareHelper {
             textSize = 30f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
-        c.drawText("8 BALL SURGE  •  INVITE CODE: $referralCode", 64f, 536f, footerPaint)
+        c.drawText("8 BALL POOL: PRO BILLIARDS  •  CODE: $referralCode", 64f, 536f, footerPaint)
 
         val ctaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#9A9FB8")

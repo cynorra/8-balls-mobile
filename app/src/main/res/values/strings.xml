@@ -1,5 +1,6 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
+    <string name="app_name">8 Ball Pool: Pro Billiards</string>
     <string name="acc_delete">DELETE ACCOUNT</string>
     <string name="acc_delete_confirm">Are you sure? This cannot be undone.</string>
     <string name="acc_delete_fail">Could not delete — internet connection required</string>

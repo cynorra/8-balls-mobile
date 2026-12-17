@@ -1499,7 +1499,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = tx("RATE 8 BALL SURGE ON GOOGLE PLAY ♥", "GOOGLE PLAY'DE DEĞERLENDİR ♥"),
+                            text = tx("RATE 8 BALL PRO ON GOOGLE PLAY ♥", "GOOGLE PLAY'DE DEĞERLENDİR ♥"),
                             fontFamily = SairaCondensed,
                             fontWeight = FontWeight.Black,
                             fontSize = 14.sp,
