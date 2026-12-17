@@ -51,6 +51,8 @@ data class PlayerProfile(
     val claimedMissions: List<String> = emptyList(),
     val lastSpinDay: Long = 0L,
     val dailyClaimDay: Int = 0,
+    val lastDailyClaimDay: Long = 0L,
+    val claimedPassTiers: List<Int> = emptyList(),
     val clubId: String? = null,
     val vipActive: Boolean = false,
     val profileCreated: Boolean = true,
@@ -348,13 +350,35 @@ object PlayerRepository {
         }
     }
 
-    fun claimDailyReward(coins: Long, gems: Int) {
+    fun canClaimDailyToday(): Boolean {
+        val today = System.currentTimeMillis() / 86_400_000L
+        return _profile.value.lastDailyClaimDay != today
+    }
+
+    fun claimDailyReward(coins: Long, gems: Int): Boolean {
+        val today = System.currentTimeMillis() / 86_400_000L
+        if (_profile.value.lastDailyClaimDay == today) return false
         update {
             it.copy(
                 coins = (it.coins + coins).coerceAtLeast(0L),
                 gems = (it.gems + gems).coerceAtLeast(0),
                 dailyClaimDay = (it.dailyClaimDay % 7) + 1,
+                lastDailyClaimDay = today,
             )
         }
+        return true
+    }
+
+    fun claimPassTier(tier: PassTier): Boolean {
+        val current = _profile.value
+        if (current.level < tier.level || tier.level in current.claimedPassTiers) return false
+        update {
+            it.copy(
+                coins = it.coins + tier.freeCoins,
+                gems = it.gems + if (it.vipActive) tier.proGems else 0,
+                claimedPassTiers = it.claimedPassTiers + tier.level,
+            )
+        }
+        return true
     }
 }

@@ -2,6 +2,7 @@ package com.rork.ballsurge.ui.screens
 
 import android.graphics.Paint
 import android.graphics.Typeface
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
@@ -625,6 +626,7 @@ fun CollectionScreen(onBack: () -> Unit) {
                         cue = cue,
                         owned = owned,
                         equipped = equipped,
+                        playerCoins = profile.coins,
                         canAfford = (cue.priceCoins > 0L && profile.coins >= cue.priceCoins) ||
                             (cue.priceGems > 0 && profile.gems >= cue.priceGems) ||
                             (cue.priceCoins == 0L && cue.priceGems == 0),
@@ -649,6 +651,7 @@ private fun CueCard(
     cue: CueDef,
     owned: Boolean,
     equipped: Boolean,
+    playerCoins: Long,
     canAfford: Boolean,
     onAction: () -> Unit,
 ) {
@@ -730,8 +733,9 @@ private fun CueCard(
         val btnLabel = when {
             equipped -> "EQUIPPED"
             owned -> "EQUIP"
+            cue.priceCoins > 0L && playerCoins >= cue.priceCoins -> "BUY • ${Catalog.formatChips(cue.priceCoins)}"
+            cue.priceGems > 0 && (cue.priceCoins <= 0L || playerCoins < cue.priceCoins) -> "BUY • ${cue.priceGems} GEMS"
             cue.priceCoins > 0L -> "BUY • ${Catalog.formatChips(cue.priceCoins)}"
-            cue.priceGems > 0 -> "BUY • ${cue.priceGems} GEMS"
             else -> "FREE"
         }
 
@@ -846,13 +850,19 @@ fun CustomizeScreen(onBack: () -> Unit) {
                         items(Catalog.ballSkins, key = { it.id }) { skin: BallSkin ->
                             val owned = skin.id in profile.ownedBallSkins
                             val equipped = profile.equippedBallSkinId == skin.id
+                            val priceLabel = when {
+                                skin.priceCoins > 0L && profile.coins >= skin.priceCoins -> Catalog.formatChips(skin.priceCoins)
+                                skin.priceGems > 0 && (skin.priceCoins <= 0L || profile.coins < skin.priceCoins) -> "${skin.priceGems} GEMS"
+                                skin.priceCoins > 0L -> Catalog.formatChips(skin.priceCoins)
+                                else -> "FREE"
+                            }
                             CustomizeItemCard(
                                 name = skin.name,
                                 rarity = skin.rarity,
                                 imageRes = skin.iconRes,
                                 owned = owned,
                                 equipped = equipped,
-                                priceLabel = if (skin.priceCoins > 0L) Catalog.formatChips(skin.priceCoins) else "${skin.priceGems} G",
+                                priceLabel = priceLabel,
                                 onAction = {
                                     if (owned) {
                                         PlayerRepository.equipBallSkin(skin.id)
@@ -877,13 +887,19 @@ fun CustomizeScreen(onBack: () -> Unit) {
                         items(Catalog.tableSkins, key = { it.id }) { skin: TableSkin ->
                             val owned = skin.id in profile.ownedTableSkins
                             val equipped = profile.equippedTableSkinId == skin.id
+                            val priceLabel = when {
+                                skin.priceCoins > 0L && profile.coins >= skin.priceCoins -> Catalog.formatChips(skin.priceCoins)
+                                skin.priceGems > 0 && (skin.priceCoins <= 0L || profile.coins < skin.priceCoins) -> "${skin.priceGems} GEMS"
+                                skin.priceCoins > 0L -> Catalog.formatChips(skin.priceCoins)
+                                else -> "FREE"
+                            }
                             CustomizeItemCard(
                                 name = skin.name,
                                 rarity = skin.rarity,
                                 imageRes = skin.previewRes,
                                 owned = owned,
                                 equipped = equipped,
-                                priceLabel = if (skin.priceCoins > 0L) Catalog.formatChips(skin.priceCoins) else "${skin.priceGems} G",
+                                priceLabel = priceLabel,
                                 widePreview = true,
                                 onAction = {
                                     if (owned) {
@@ -1000,6 +1016,7 @@ private fun CustomizeItemCard(
                 text = when {
                     equipped -> "EQUIPPED"
                     owned -> "EQUIP"
+                    priceLabel == "FREE" -> "FREE"
                     else -> "BUY • $priceLabel"
                 },
                 fontFamily = SairaCondensed,
@@ -1503,6 +1520,8 @@ fun WheelScreen(onBack: () -> Unit) {
     var spinning by remember { mutableStateOf(false) }
     var lastRewardText by remember { mutableStateOf<String?>(null) }
 
+    BackHandler(enabled = spinning) {}
+
     val today = System.currentTimeMillis() / 86_400_000L
     val hasFreeSpin = profile.lastSpinDay < today
 
@@ -1541,13 +1560,20 @@ fun WheelScreen(onBack: () -> Unit) {
         val targetAngle = rotation.value + 360f * 5f + delta
 
         scope.launch {
+            var lastWedgeTick = (rotation.value / 45f).toInt()
             rotation.animateTo(
                 targetValue = targetAngle,
                 animationSpec = tween(
                     durationMillis = 3200,
                     easing = CubicBezierEasing(0.12f, 0.85f, 0.18f, 1f),
                 ),
-            )
+            ) {
+                val currentTick = (value / 45f).toInt()
+                if (currentTick != lastWedgeTick) {
+                    lastWedgeTick = currentTick
+                    SoundManager.play(Sfx.WHEEL_TICK, 0.55f)
+                }
+            }
             val wedge = WHEEL_WEDGES[winnerIdx]
             PlayerRepository.spinWheelReward(wedge.coins, wedge.gems)
             SoundManager.play(Sfx.WHEEL_WIN)
@@ -1570,7 +1596,7 @@ fun WheelScreen(onBack: () -> Unit) {
                 title = "LUCKY SPIN WHEEL",
                 coins = profile.coins,
                 gems = profile.gems,
-                onBack = onBack,
+                onBack = { if (!spinning) onBack() },
             )
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -1744,7 +1770,9 @@ private val DAILY_REWARDS = listOf(
 @Composable
 fun RewardsScreen(onBack: () -> Unit) {
     val profile by PlayerRepository.profile.collectAsState()
-    var dailyClaimedThisSession by remember { mutableStateOf(false) }
+    val canClaimToday = remember(profile.lastDailyClaimDay) {
+        PlayerRepository.canClaimDailyToday()
+    }
     val currentDayIndex = (profile.dailyClaimDay % 7) + 1
 
     HubBackground {
@@ -1776,7 +1804,7 @@ fun RewardsScreen(onBack: () -> Unit) {
                 DAILY_REWARDS.forEach { (day, reward) ->
                     val (coins, gems) = reward
                     val isClaimed = day <= profile.dailyClaimDay
-                    val isToday = day == currentDayIndex && !dailyClaimedThisSession
+                    val isToday = day == currentDayIndex && canClaimToday
                     Column(
                         modifier = Modifier
                             .weight(1f)
@@ -1798,9 +1826,9 @@ fun RewardsScreen(onBack: () -> Unit) {
                                 shape = RoundedCornerShape(12.dp),
                             )
                             .clickable(enabled = isToday) {
-                                PlayerRepository.claimDailyReward(coins, gems)
-                                dailyClaimedThisSession = true
-                                SoundManager.play(Sfx.COIN_BURST)
+                                if (PlayerRepository.claimDailyReward(coins, gems)) {
+                                    SoundManager.play(Sfx.COIN_BURST)
+                                }
                             }
                             .padding(vertical = 8.dp, horizontal = 4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -2172,26 +2200,35 @@ fun SocialHubScreen(
                                         color = Surge.Gold,
                                     )
                                     Spacer(modifier = Modifier.height(4.dp))
+                                    val canEnter = profile.coins >= t.entryCoins
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(10.dp))
                                             .background(
-                                                Brush.horizontalGradient(listOf(Surge.OrangeDeep, Surge.Orange, Surge.Gold))
+                                                if (canEnter) {
+                                                    Brush.horizontalGradient(listOf(Surge.OrangeDeep, Surge.Orange, Surge.Gold))
+                                                } else {
+                                                    Brush.horizontalGradient(listOf(Color(0xFF2B3247), Color(0xFF2B3247)))
+                                                },
                                             )
                                             .clickable {
-                                                SoundManager.play(Sfx.ENTER_CARD)
-                                                onPlaySalon(salonId)
+                                                if (canEnter) {
+                                                    SoundManager.play(Sfx.ENTER_CARD)
+                                                    onPlaySalon(salonId)
+                                                } else {
+                                                    SoundManager.play(Sfx.FOUL)
+                                                }
                                             }
                                             .padding(vertical = 8.dp),
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Text(
-                                            text = "ENTER • ${Catalog.formatChips(t.entryCoins)}",
+                                            text = if (canEnter) "ENTER • ${Catalog.formatChips(t.entryCoins)}" else "LOW COINS",
                                             fontFamily = SairaCondensed,
                                             fontWeight = FontWeight.Black,
                                             fontSize = 14.sp,
-                                            color = Color(0xFF1A0B00),
+                                            color = if (canEnter) Color(0xFF1A0B00) else Surge.Loss,
                                         )
                                     }
                                 }
@@ -2208,6 +2245,8 @@ fun SocialHubScreen(
                     ) {
                         items(Catalog.passTiers, key = { it.level }) { tier ->
                             val unlocked = profile.level >= tier.level
+                            val claimed = tier.level in profile.claimedPassTiers
+                            val canClaim = unlocked && !claimed
                             Column(
                                 modifier = Modifier
                                     .width(142.dp)
@@ -2272,13 +2311,61 @@ fun SocialHubScreen(
                                     )
                                 }
 
-                                Text(
-                                    text = if (unlocked) "UNLOCKED" else "LV ${tier.level}",
-                                    fontFamily = SairaCondensed,
-                                    fontWeight = FontWeight.Black,
-                                    fontSize = 11.sp,
-                                    color = if (unlocked) Surge.Win else Surge.TextDim,
-                                )
+                                when {
+                                    canClaim -> {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(
+                                                    Brush.horizontalGradient(listOf(Surge.EmeraldDeep, Surge.Emerald)),
+                                                )
+                                                .border(1.dp, Surge.Win, RoundedCornerShape(8.dp))
+                                                .clickable {
+                                                    if (PlayerRepository.claimPassTier(tier)) {
+                                                        SoundManager.play(Sfx.COIN_BURST)
+                                                    }
+                                                }
+                                                .padding(vertical = 5.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                text = "CLAIM",
+                                                fontFamily = SairaCondensed,
+                                                fontWeight = FontWeight.Black,
+                                                fontSize = 12.sp,
+                                                color = Color.White,
+                                            )
+                                        }
+                                    }
+                                    claimed -> {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(Color(0xFF1F2B24))
+                                                .padding(vertical = 4.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                text = "CLAIMED",
+                                                fontFamily = SairaCondensed,
+                                                fontWeight = FontWeight.Black,
+                                                fontSize = 11.sp,
+                                                color = Surge.Win,
+                                            )
+                                        }
+                                    }
+                                    else -> {
+                                        Text(
+                                            text = "LV ${tier.level}",
+                                            fontFamily = SairaCondensed,
+                                            fontWeight = FontWeight.Black,
+                                            fontSize = 11.sp,
+                                            color = Surge.TextDim,
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

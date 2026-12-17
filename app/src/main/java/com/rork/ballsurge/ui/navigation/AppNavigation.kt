@@ -1,5 +1,6 @@
 package com.rork.ballsurge.ui.navigation
 
+import android.net.Uri
 import androidx.compose.runtime.Composable
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -71,8 +72,11 @@ fun AppNavigation() {
             MatchmakingScreen(
                 salonId = salonId,
                 onCancel = { navController.popBackStack() },
-                onMatchReady = { readySalonId ->
-                    navController.navigate("match/$readySalonId/${MatchMode.VS_BOT.name}") {
+                onMatchReady = { readySalonId, oppName, oppAvatarRes ->
+                    val encodedName = Uri.encode(oppName)
+                    navController.navigate(
+                        "match/$readySalonId/${MatchMode.VS_BOT.name}?oppName=$encodedName&oppAvatar=$oppAvatarRes",
+                    ) {
                         popUpTo("matchmaking/{salonId}") { inclusive = true }
                     }
                 },
@@ -80,19 +84,33 @@ fun AppNavigation() {
         }
 
         composable(
-            route = "match/{salonId}/{mode}",
+            route = "match/{salonId}/{mode}?oppName={oppName}&oppAvatar={oppAvatar}",
             arguments = listOf(
                 navArgument("salonId") { type = NavType.StringType },
                 navArgument("mode") { type = NavType.StringType },
+                navArgument("oppName") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                },
+                navArgument("oppAvatar") {
+                    type = NavType.IntType
+                    defaultValue = 0
+                },
             ),
         ) { backStackEntry ->
             val salonId = backStackEntry.arguments?.getString("salonId") ?: "klasik"
             val modeName = backStackEntry.arguments?.getString("mode") ?: MatchMode.VS_BOT.name
             val mode = runCatching { MatchMode.valueOf(modeName) }.getOrDefault(MatchMode.VS_BOT)
+            val oppName = backStackEntry.arguments?.getString("oppName")?.takeIf { it.isNotBlank() }
+            val oppAvatarArg = backStackEntry.arguments?.getInt("oppAvatar") ?: 0
+            val oppAvatarRes = oppAvatarArg.takeIf { it != 0 }
 
             MatchScreen(
                 salonId = salonId,
                 mode = mode,
+                opponentName = oppName,
+                opponentAvatarRes = oppAvatarRes,
                 onExitToLobby = {
                     navController.navigate("lobby") {
                         popUpTo("lobby") { inclusive = false }
@@ -100,8 +118,13 @@ fun AppNavigation() {
                     }
                 },
                 onRematch = {
-                    navController.navigate("match/$salonId/${mode.name}") {
-                        popUpTo("match/{salonId}/{mode}") { inclusive = true }
+                    val rematchRoute = if (oppName != null && oppAvatarRes != null) {
+                        "match/$salonId/${mode.name}?oppName=${Uri.encode(oppName)}&oppAvatar=$oppAvatarRes"
+                    } else {
+                        "match/$salonId/${mode.name}"
+                    }
+                    navController.navigate(rematchRoute) {
+                        popUpTo("match/{salonId}/{mode}?oppName={oppName}&oppAvatar={oppAvatar}") { inclusive = true }
                     }
                 },
             )

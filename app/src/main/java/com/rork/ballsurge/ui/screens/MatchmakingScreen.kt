@@ -1,5 +1,6 @@
 package com.rork.ballsurge.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -63,7 +64,7 @@ private val BOT_NAMES = listOf(
 fun MatchmakingScreen(
     salonId: String,
     onCancel: () -> Unit,
-    onMatchReady: (String) -> Unit,
+    onMatchReady: (salonId: String, oppName: String, oppAvatarRes: Int) -> Unit,
 ) {
     val profile by PlayerRepository.profile.collectAsState()
     val salon = remember(salonId) { Catalog.salon(salonId) }
@@ -78,6 +79,7 @@ fun MatchmakingScreen(
     }
 
     var matched by remember { mutableStateOf(false) }
+    BackHandler(enabled = matched) {}
     val leftOffset = remember { Animatable(-240f) }
     val rightOffset = remember { Animatable(240f) }
     val vsScale = remember { Animatable(0.4f) }
@@ -108,7 +110,7 @@ fun MatchmakingScreen(
             vsScale.animateTo(1f, tween(200, easing = FastOutSlowInEasing))
         }
         delay(950L)
-        onMatchReady(salonId)
+        onMatchReady(salonId, opponent.first, opponent.second.res)
     }
 
     Box(modifier = Modifier.fillMaxSize()) {

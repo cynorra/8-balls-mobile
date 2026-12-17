@@ -11,6 +11,7 @@ import com.rork.ballsurge.data.Catalog
 import com.rork.ballsurge.data.CueDef
 import com.rork.ballsurge.data.PlayerRepository
 import com.rork.ballsurge.data.SalonDef
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,6 +20,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -94,6 +96,9 @@ class MatchViewModel : ViewModel() {
     private var playerEmoteJob: Job? = null
     private var opponentEmoteJob: Job? = null
 
+    @Volatile
+    private var isPaused: Boolean = false
+
     private var activeCue: CueDef = Catalog.cue(PlayerRepository.profile.value.equippedCueId)
     private var playerTotalBallsPotted: Int = 0
     private var resultRecorded: Boolean = false
@@ -148,13 +153,25 @@ class MatchViewModel : ViewModel() {
         )
     }
 
-    fun startMatch(salonId: String, mode: MatchMode = MatchMode.VS_BOT) {
+    fun setPaused(paused: Boolean) {
+        isPaused = paused
+    }
+
+    fun startMatch(
+        salonId: String,
+        mode: MatchMode = MatchMode.VS_BOT,
+        opponentName: String? = null,
+        opponentAvatarRes: Int? = null,
+    ) {
         cancelAllJobs()
+        isPaused = false
         activeCue = Catalog.cue(PlayerRepository.profile.value.equippedCueId)
         val salon = Catalog.salon(salonId)
         val balls = PoolPhysics.createRack(random)
         val maxTime = (24f + activeCue.time.coerceIn(1, 10) * 1.4f).coerceIn(24f, 40f)
-        val (oppName, oppAvatar) = pickOpponent(mode, salon)
+        val (defaultOppName, defaultOppAvatar) = pickOpponent(mode, salon)
+        val oppName = opponentName?.takeIf { it.isNotBlank() } ?: defaultOppName
+        val oppAvatar = opponentAvatarRes ?: defaultOppAvatar
 
         playerTotalBallsPotted = 0
         resultRecorded = false
@@ -260,6 +277,7 @@ class MatchViewModel : ViewModel() {
     }
 
     fun moveCueBall(tableX: Float, tableY: Float) {
+        if (isPaused) return
         val state = _ui.value
         if (state.phase != Phase.BALL_IN_HAND) return
         if (state.mode == MatchMode.VS_BOT && !state.playerTurn) return
@@ -288,6 +306,7 @@ class MatchViewModel : ViewModel() {
     }
 
     fun confirmCueBall() {
+        if (isPaused) return
         val state = _ui.value
         if (state.phase != Phase.BALL_IN_HAND) return
         if (state.mode == MatchMode.VS_BOT && !state.playerTurn) return
@@ -308,6 +327,27 @@ class MatchViewModel : ViewModel() {
             )
         }
         SoundManager.play(Sfx.UI)
+    }
+
+    fun enablePracticeBallInHand() {
+        if (isPaused) return
+        val state = _ui.value
+        if (state.mode != MatchMode.PRACTICE) return
+        if (state.phase != Phase.BREAK && state.phase != Phase.AIMING) return
+        val preview = computePreviewForState(state, state.aimAngle)
+        _ui.update {
+            it.copy(
+                phase = Phase.BALL_IN_HAND,
+                isBreakShot = false,
+                power = 0f,
+                pulling = false,
+                aimPreview = preview,
+                bannerText = "DRAG CUE BALL TO POSITION",
+                frameTick = it.frameTick + 1L,
+            )
+        }
+        SoundManager.play(Sfx.UI)
+        scheduleBannerClear(2200L)
     }
 
     fun sendEmote(emote: String) {
@@ -358,6 +398,11 @@ class MatchViewModel : ViewModel() {
             cuePowerStat = cuePowerStat,
         )
 
+        val strikeParticles = state.particles.toMutableList()
+        val tipX = cue.x - cos(angleRad.toDouble()).toFloat() * (Table.R * 0.85f)
+        val tipY = cue.y - sin(angleRad.toDouble()).toFloat() * (Table.R * 0.85f)
+        spawnChalkPuff(strikeParticles, tipX, tipY, angleRad, power)
+
         if (shotWasBreak && power >= 0.55f) {
             SoundManager.play(Sfx.BREAK, volume = (0.7f + power * 0.3f).coerceAtMost(1f))
             SoundManager.vibrate(35L)
@@ -374,6 +419,7 @@ class MatchViewModel : ViewModel() {
                 spinX = 0f,
                 spinY = 0f,
                 aimPreview = null,
+                particles = strikeParticles.toList(),
                 shotNumber = it.shotNumber + 1,
                 frameTick = it.frameTick + 1L,
             )
@@ -387,15 +433,32 @@ class MatchViewModel : ViewModel() {
         simJob = viewModelScope.launch {
             val events = ArrayList<PhysicsEvent>(16)
             var prevMs = SystemClock.elapsedRealtime()
+            var elapsedSimSec = 0f
             var activeParticles = _ui.value.particles.toMutableList()
 
             while (isActive) {
                 delay(16L)
                 val nowMs = SystemClock.elapsedRealtime()
+                if (isPaused) {
+                    prevMs = nowMs
+                    continue
+                }
                 val dt = ((nowMs - prevMs) / 1000f).coerceIn(0.008f, 0.033f)
                 prevMs = nowMs
+                elapsedSimSec += dt
 
                 val balls = _ui.value.balls
+                if (elapsedSimSec >= MAX_SHOT_DURATION_SEC) {
+                    for (i in balls.indices) {
+                        val b = balls[i]
+                        if (b.pocketed) {
+                            b.pocketAnim = 1f
+                        }
+                        b.stop()
+                    }
+                    break
+                }
+
                 events.clear()
                 val stillMoving = PoolPhysics.step(balls, dt, events)
 
@@ -494,16 +557,18 @@ class MatchViewModel : ViewModel() {
     private fun resolveShot() {
         val state = _ui.value
         val balls = state.balls
+        val isPractice = state.mode == MatchMode.PRACTICE
         val scratched = 0 in shotPotted
         val eightPotted = 8 in shotPotted
         val objectPotted = shotPotted.filter { it != 0 && it != 8 }
+        val allNonCuePotted = shotPotted.filter { it != 0 }
 
         var playerGroup = state.playerGroup
         var opponentGroup = state.opponentGroup
         val shooterGroup = if (shotByPlayer) playerGroup else opponentGroup
 
-        // 1. Check 8-Ball potted
-        if (eightPotted) {
+        // 1. Check 8-Ball potted (skipped in Practice mode so early 8-ball never ends in defeat)
+        if (!isPractice && eightPotted) {
             if (shotWasBreak) {
                 if (scratched) {
                     finishMatch(
@@ -539,16 +604,22 @@ class MatchViewModel : ViewModel() {
             }
         }
 
-        // 2. Check fouls
+        // 2. Check fouls (Practice mode only penalizes cue-ball scratch)
         var foulReason: String? = null
-        when {
-            scratched -> foulReason = "SCRATCH • BALL IN HAND"
-            shotFirstHit < 0 -> foulReason = "FOUL: NO BALL HIT"
-            !shotWasBreak && !PoolPhysics.isLegalTarget(shotFirstHit, shooterGroup, shotWasEightReady) -> {
-                foulReason = "FOUL: WRONG BALL HIT"
+        if (isPractice) {
+            if (scratched) {
+                foulReason = "SCRATCH — PLACE CUE BALL"
             }
-            !shotWasBreak && objectPotted.isEmpty() && !shotCushionAfterContact -> {
-                foulReason = "FOUL: NO CUSHION CONTACT"
+        } else {
+            when {
+                scratched -> foulReason = "SCRATCH • BALL IN HAND"
+                shotFirstHit < 0 -> foulReason = "FOUL: NO BALL HIT"
+                !shotWasBreak && !PoolPhysics.isLegalTarget(shotFirstHit, shooterGroup, shotWasEightReady) -> {
+                    foulReason = "FOUL: WRONG BALL HIT"
+                }
+                !shotWasBreak && objectPotted.isEmpty() && !shotCushionAfterContact -> {
+                    foulReason = "FOUL: NO CUSHION CONTACT"
+                }
             }
         }
         val isFoul = foulReason != null
@@ -567,9 +638,9 @@ class MatchViewModel : ViewModel() {
             }
         }
 
-        // 4. Group assignment on first legal non-break pot
+        // 4. Group assignment on first legal non-break pot (never in Practice mode)
         var groupBanner: String? = null
-        if (!shotWasBreak && !isFoul && shooterGroup == Group.OPEN && objectPotted.isNotEmpty()) {
+        if (!isPractice && !shotWasBreak && !isFoul && shooterGroup == Group.OPEN && objectPotted.isNotEmpty()) {
             val firstObj = objectPotted.first()
             val assigned = if (firstObj in 1..7) Group.SOLIDS else Group.STRIPES
             val other = if (assigned == Group.SOLIDS) Group.STRIPES else Group.SOLIDS
@@ -580,17 +651,22 @@ class MatchViewModel : ViewModel() {
                 opponentGroup = assigned
                 playerGroup = other
             }
-            groupBanner = if (playerGroup == Group.SOLIDS) "YOU ARE SOLIDS (1-7)" else "YOU ARE STRIPES (9-15)"
+            groupBanner = if (state.mode == MatchMode.PASS_AND_PLAY) {
+                if (playerGroup == Group.SOLIDS) "P1: SOLIDS • P2: STRIPES" else "P1: STRIPES • P2: SOLIDS"
+            } else {
+                if (playerGroup == Group.SOLIDS) "YOU ARE SOLIDS (1-7)" else "YOU ARE STRIPES (9-15)"
+            }
         }
 
         // 5. Track potted balls & player stats
         val newPlayerPotted = state.playerPotted.toMutableList()
         val newOpponentPotted = state.opponentPotted.toMutableList()
+        val trackedPotted = if (isPractice) allNonCuePotted else objectPotted
         if (shotByPlayer && !isFoul) {
-            playerTotalBallsPotted += objectPotted.size
+            playerTotalBallsPotted += trackedPotted.size
         }
         if (playerGroup == Group.OPEN) {
-            for (b in objectPotted) {
+            for (b in trackedPotted) {
                 if (shotByPlayer) {
                     if (b !in newPlayerPotted) newPlayerPotted.add(b)
                 } else {
@@ -615,6 +691,7 @@ class MatchViewModel : ViewModel() {
         // 6. Determine if shooter potted a legal ball to keep turn
         val shooterGroupNow = if (shotByPlayer) playerGroup else opponentGroup
         val pottedLegalBall = !isFoul && when {
+            isPractice -> allNonCuePotted.isNotEmpty()
             shotWasBreak -> objectPotted.isNotEmpty()
             shooterGroupNow == Group.OPEN -> objectPotted.isNotEmpty()
             shooterGroupNow == Group.SOLIDS -> objectPotted.any { it in 1..7 }
@@ -623,8 +700,9 @@ class MatchViewModel : ViewModel() {
         }
 
         // 7. Practice mode check: cleared all 15 object balls
-        if (state.mode == MatchMode.PRACTICE && balls.none { it.number in 1..15 && !it.pocketed }) {
-            finishMatch(playerWon = true, reason = "Table Cleared!")
+        if (isPractice && balls.none { it.number in 1..15 && !it.pocketed }) {
+            _ui.update { it.copy(playerPotted = newPlayerPotted) }
+            finishMatch(playerWon = true, reason = "TABLE CLEARED!")
             return
         }
 
@@ -690,7 +768,7 @@ class MatchViewModel : ViewModel() {
         }
 
         val nextGroup = if (nextPlayerTurn) playerGroup else opponentGroup
-        val nextEightReady = isEightReady(balls, nextGroup)
+        val nextEightReady = isEightReady(balls, nextGroup, state.mode)
         val smartAim = suggestAimAngle(balls, nextGroup, nextEightReady)
         val preview = if (nextPhase == Phase.AIMING || nextPhase == Phase.BALL_IN_HAND) {
             PoolPhysics.computeAim(balls, smartAim, nextGroup, nextEightReady)
@@ -731,19 +809,26 @@ class MatchViewModel : ViewModel() {
         botJob?.cancel()
         timerJob?.cancel()
         botJob = viewModelScope.launch {
-            delay(550L)
+            delayPausable(550L)
             val state = _ui.value
             if (state.phase != Phase.BOT_THINKING) return@launch
 
-            val botEightReady = isEightReady(state.balls, state.opponentGroup)
+            val botEightReady = isEightReady(state.balls, state.opponentGroup, state.mode)
 
             if (ballInHand) {
-                val (cx, cy) = BotAI.chooseCuePlacement(
-                    balls = state.balls,
-                    botGroup = state.opponentGroup,
-                    eightReady = botEightReady,
-                    breakOnly = state.isBreakShot,
-                )
+                val clonedForPlace = state.balls.map { it.cloneState() }
+                val (cx, cy) = withContext(Dispatchers.Default) {
+                    BotAI.chooseCuePlacement(
+                        balls = clonedForPlace,
+                        botGroup = state.opponentGroup,
+                        eightReady = botEightReady,
+                        breakOnly = state.isBreakShot,
+                    )
+                }
+                while (isActive && isPaused) {
+                    delay(50L)
+                }
+                if (!isActive || _ui.value.phase != Phase.BOT_THINKING) return@launch
                 val cue = state.balls.firstOrNull { it.number == 0 }
                 if (cue != null) {
                     cue.x = cx
@@ -754,23 +839,32 @@ class MatchViewModel : ViewModel() {
                     cue.stop()
                 }
                 _ui.update { it.copy(frameTick = it.frameTick + 1L) }
-                delay(350L)
+                delayPausable(350L)
             }
 
-            val shot = BotAI.chooseShot(
-                balls = state.balls,
-                botGroup = state.opponentGroup,
-                eightReady = botEightReady,
-                isBreak = state.isBreakShot,
-                difficulty = state.salon.aiDifficulty,
-                random = random,
-            )
+            val currentState = _ui.value
+            if (!isActive || currentState.phase != Phase.BOT_THINKING) return@launch
+            val clonedForShot = currentState.balls.map { it.cloneState() }
+            val shotSeed = random.nextLong()
+            val shot = withContext(Dispatchers.Default) {
+                BotAI.chooseShot(
+                    balls = clonedForShot,
+                    botGroup = currentState.opponentGroup,
+                    eightReady = botEightReady,
+                    isBreak = currentState.isBreakShot,
+                    difficulty = currentState.salon.aiDifficulty,
+                    random = Random(shotSeed),
+                )
+            }
 
             // Smoothly animate bot aiming toward target angle
             val startAngle = _ui.value.aimAngle
             val delta = BotAI.angleBetween(shot.angleRad, startAngle)
             val aimFrames = 36
             for (f in 1..aimFrames) {
+                while (isActive && isPaused) {
+                    delay(50L)
+                }
                 if (!isActive) return@launch
                 val t = f.toFloat() / aimFrames
                 val eased = 1f - (1f - t) * (1f - t)
@@ -787,6 +881,9 @@ class MatchViewModel : ViewModel() {
             // Smoothly animate cue pullback
             val pullFrames = 22
             for (f in 1..pullFrames) {
+                while (isActive && isPaused) {
+                    delay(50L)
+                }
                 if (!isActive) return@launch
                 val t = f.toFloat() / pullFrames
                 _ui.update {
@@ -799,7 +896,10 @@ class MatchViewModel : ViewModel() {
                 delay(16L)
             }
 
-            delay(120L)
+            delayPausable(120L)
+            while (isActive && isPaused) {
+                delay(50L)
+            }
             if (isActive && _ui.value.phase == Phase.BOT_THINKING) {
                 executeShot(
                     angleRad = shot.angleRad,
@@ -808,6 +908,17 @@ class MatchViewModel : ViewModel() {
                     spinY = shot.spinY,
                     cuePowerStat = 5,
                 )
+            }
+        }
+    }
+
+    private suspend fun delayPausable(totalMs: Long) {
+        var remaining = totalMs
+        while (remaining > 0L) {
+            val chunk = minOf(remaining, 50L)
+            delay(chunk)
+            if (!isPaused) {
+                remaining -= chunk
             }
         }
     }
@@ -824,6 +935,7 @@ class MatchViewModel : ViewModel() {
             var lastTickSec = -1
             while (isActive) {
                 delay(100L)
+                if (isPaused) continue
                 val cur = _ui.value
                 if (cur.phase != Phase.BREAK && cur.phase != Phase.AIMING && cur.phase != Phase.BALL_IN_HAND) {
                     return@launch
@@ -897,6 +1009,12 @@ class MatchViewModel : ViewModel() {
 
         SoundManager.play(if (playerWon) Sfx.VICTORY else Sfx.DEFEAT)
 
+        val endBanner = when {
+            state.mode == MatchMode.PRACTICE && playerWon -> "TABLE CLEARED!"
+            playerWon -> "VICTORY!"
+            else -> "DEFEAT"
+        }
+
         _ui.update {
             it.copy(
                 phase = Phase.MATCH_OVER,
@@ -905,13 +1023,14 @@ class MatchViewModel : ViewModel() {
                 power = 0f,
                 pulling = false,
                 aimPreview = null,
-                bannerText = if (playerWon) "VICTORY!" else "DEFEAT",
+                bannerText = endBanner,
                 frameTick = it.frameTick + 1L,
             )
         }
     }
 
     private fun canHumanInteract(state: MatchUi): Boolean {
+        if (isPaused) return false
         if (state.phase != Phase.BREAK && state.phase != Phase.AIMING && state.phase != Phase.BALL_IN_HAND) {
             return false
         }
@@ -923,11 +1042,14 @@ class MatchViewModel : ViewModel() {
 
     private fun computePreviewForState(state: MatchUi, angleRad: Float): AimPreview {
         val group = if (state.playerTurn) state.playerGroup else state.opponentGroup
-        val eightReady = isEightReady(state.balls, group)
+        val eightReady = isEightReady(state.balls, group, state.mode)
         return PoolPhysics.computeAim(state.balls, angleRad, group, eightReady)
     }
 
-    private fun isEightReady(balls: List<Ball>, group: Group): Boolean {
+    private fun isEightReady(balls: List<Ball>, group: Group, mode: MatchMode = MatchMode.VS_BOT): Boolean {
+        if (mode == MatchMode.PRACTICE) {
+            return balls.none { it.number in 1..15 && it.number != 8 && !it.pocketed }
+        }
         return when (group) {
             Group.OPEN -> false
             Group.SOLIDS -> balls.none { it.number in 1..7 && !it.pocketed }
@@ -963,6 +1085,36 @@ class MatchViewModel : ViewModel() {
         )
         val idx = (salon.id.hashCode().ushr(1) + random.nextInt(pool.size)) % pool.size
         return pool[idx]
+    }
+
+    private fun spawnChalkPuff(
+        particles: MutableList<Particle>,
+        x: Float,
+        y: Float,
+        shotAngle: Float,
+        power: Float,
+    ) {
+        if (particles.size > MAX_PARTICLES) return
+        val count = (5 + (power * 5f).toInt()).coerceIn(5, 10)
+        val backAngle = shotAngle + PI.toFloat()
+        val speedBase = 2.5f + power * 5.5f
+        repeat(count) {
+            val spread = (random.nextFloat() - 0.5f) * 2.2f
+            val angle = backAngle + spread
+            val speed = (0.3f + random.nextFloat() * 0.7f) * speedBase
+            val color = if (random.nextBoolean()) 0xFFBAE6FD else 0xFFE0F2FE
+            particles.add(
+                Particle(
+                    x = x + (random.nextFloat() - 0.5f) * 0.4f,
+                    y = y + (random.nextFloat() - 0.5f) * 0.4f,
+                    vx = cos(angle.toDouble()).toFloat() * speed,
+                    vy = sin(angle.toDouble()).toFloat() * speed,
+                    color = color,
+                    life = 0.22f + random.nextFloat() * 0.26f,
+                    radius = 0.16f + random.nextFloat() * 0.22f,
+                ),
+            )
+        }
     }
 
     private fun spawnBurst(
@@ -1074,5 +1226,6 @@ class MatchViewModel : ViewModel() {
     companion object {
         private const val MIN_SHOT_POWER = 0.04f
         private const val MAX_PARTICLES = 180
+        private const val MAX_SHOT_DURATION_SEC = 16f
     }
 }

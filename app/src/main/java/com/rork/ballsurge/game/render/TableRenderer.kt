@@ -13,9 +13,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
@@ -29,17 +31,24 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.imageResource
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import com.rork.ballsurge.R
 import com.rork.ballsurge.data.CueDef
 import com.rork.ballsurge.data.TableSkin
 import com.rork.ballsurge.game.AimPreview
 import com.rork.ballsurge.game.Ball
 import com.rork.ballsurge.game.Particle
 import com.rork.ballsurge.game.Phase
+import com.rork.ballsurge.game.Pocket
 import com.rork.ballsurge.game.Table
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private class TableTransform {
@@ -111,6 +120,56 @@ private fun normalizeAngle(angle: Float): Float {
     return a
 }
 
+private fun clipRayToFelt(
+    startX: Float,
+    startY: Float,
+    dirX: Float,
+    dirY: Float,
+    maxLen: Float
+): Pair<Float, Float> {
+    val minX = Table.R * 0.5f
+    val maxX = Table.LENGTH - Table.R * 0.5f
+    val minY = Table.R * 0.5f
+    val maxY = Table.WIDTH - Table.R * 0.5f
+
+    var t = maxLen.coerceAtLeast(0f)
+    if (dirX > 1e-5f) {
+        t = min(t, (maxX - startX) / dirX)
+    } else if (dirX < -1e-5f) {
+        t = min(t, (minX - startX) / dirX)
+    }
+    if (dirY > 1e-5f) {
+        t = min(t, (maxY - startY) / dirY)
+    } else if (dirY < -1e-5f) {
+        t = min(t, (minY - startY) / dirY)
+    }
+    val clampedT = t.coerceAtLeast(0f)
+    val endX = (startX + dirX * clampedT).coerceIn(minX, maxX)
+    val endY = (startY + dirY * clampedT).coerceIn(minY, maxY)
+    return endX to endY
+}
+
+private fun chalkColor(chalkId: String): Color = when (chalkId.lowercase()) {
+    "green", "emerald" -> Color(0xFF16A34A)
+    "carbon" -> Color(0xFF374151)
+    "jade" -> Color(0xFF10B981)
+    "ice" -> Color(0xFF7DD3FC)
+    "crimson", "red" -> Color(0xFFDC2626)
+    "fire", "phoenix" -> Color(0xFFF97316)
+    "amethyst", "royal" -> Color(0xFF9333EA)
+    "gold" -> Color(0xFFEAB308)
+    "diamond" -> Color(0xFFBAE6FD)
+    "neon" -> Color(0xFF22D3EE)
+    "obsidian" -> Color(0xFF1F2937)
+    "ottoman" -> Color(0xFF14B8A6)
+    "pulse" -> Color(0xFFEC4899)
+    "venom" -> Color(0xFF84CC16)
+    "dragon" -> Color(0xFFEF4444)
+    "galaxy" -> Color(0xFFA855F7)
+    "surge" -> Color(0xFF38F2D6)
+    else -> Color(0xFF2884E8)
+}
+
 @Composable
 fun PoolTableCanvas(
     balls: List<Ball>,
@@ -129,9 +188,20 @@ fun PoolTableCanvas(
     onAimChange: (Float) -> Unit,
     onCueBallDrag: (Float, Float) -> Unit,
     onCueBallDrop: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    aimSensitivity: Float = 1.0f,
+    tapToAim: Boolean = true,
+    chalkId: String = "classic",
+    ballSkinId: String = "classic"
 ) {
     val transform = remember { TableTransform() }
+    val resources = LocalContext.current.resources
+    val feltTexture = remember(resources) {
+        runCatching { ImageBitmap.imageResource(resources, R.drawable.tex_felt_hd) }.getOrNull()
+    }
+    val woodTexture = remember(resources) {
+        runCatching { ImageBitmap.imageResource(resources, R.drawable.tex_wood_hd) }.getOrNull()
+    }
 
     val numberPaint = remember {
         AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
@@ -166,6 +236,8 @@ fun PoolTableCanvas(
     val latestOnAimChange by rememberUpdatedState(onAimChange)
     val latestOnCueBallDrag by rememberUpdatedState(onCueBallDrag)
     val latestOnCueBallDrop by rememberUpdatedState(onCueBallDrop)
+    val latestAimSensitivity by rememberUpdatedState(aimSensitivity)
+    val latestTapToAim by rememberUpdatedState(tapToAim)
 
     Canvas(
         modifier = modifier
@@ -225,7 +297,7 @@ fun PoolTableCanvas(
                                     (startPos.x - cbPx.x).toDouble(),
                                     (startPos.y - cbPx.y).toDouble()
                                 ).toFloat()
-                                if (totalMoved < 10f && distFromCue > transform.scale * Table.R * 1.4f) {
+                                if (latestTapToAim && totalMoved < 10f && distFromCue > transform.scale * Table.R * 1.4f) {
                                     latestOnAimChange(
                                         atan2(startPos.y - cbPx.y, startPos.x - cbPx.x)
                                     )
@@ -248,10 +320,11 @@ fun PoolTableCanvas(
                                 if (distFromCue > 8f) {
                                     val currAngle = atan2(pos.y - cbPx.y, pos.x - cbPx.x)
                                     val delta = normalizeAngle(currAngle - prevTouchAngle)
-                                    // Fine precision when close, natural 1:1 rotation at normal distance
+                                    // Fine precision when close, natural 1:1 rotation at normal distance, scaled by sensitivity
+                                    val sens = latestAimSensitivity.coerceIn(0.3f, 2.0f)
                                     val precisionFactor =
                                         (distFromCue / (transform.scale * 14f)).coerceIn(0.35f, 1.0f)
-                                    workingAim = normalizeAngle(workingAim + delta * precisionFactor)
+                                    workingAim = normalizeAngle(workingAim + delta * precisionFactor * sens)
                                     prevTouchAngle = currAngle
                                     latestOnAimChange(workingAim)
                                 }
@@ -266,10 +339,10 @@ fun PoolTableCanvas(
         val pulse = (sin(frameTick * 0.12f) * 0.5f + 0.5f)
 
         // 1 & 2. Table shadow, outer wood/metallic frame, corner plates, 18 diamond sights
-        drawOuterFrame(transform, tableSkin)
+        drawOuterFrame(transform, tableSkin, woodTexture)
 
         // 3. Felt cloth, cushion bevels, shadows, headstring, watermark, foot spot
-        drawFeltAndMarkings(transform, tableSkin, watermarkPaint, watermarkSubPaint)
+        drawFeltAndMarkings(transform, tableSkin, watermarkPaint, watermarkSubPaint, feltTexture)
 
         // 4. 6 dark recessed pockets with leather lip & depth gradient
         drawPockets(transform, tableSkin)
@@ -280,7 +353,7 @@ fun PoolTableCanvas(
         }
 
         // 5. Pool balls (dropping balls, then shadows, then active balls)
-        drawBalls(transform, balls, tableSkin, numberPaint)
+        drawBalls(transform, balls, tableSkin, numberPaint, ballSkinId)
 
         // 8b. Pulsing ring & drag arrows around cue ball during ball-in-hand
         val cueBall = balls.firstOrNull { it.number == 0 && !it.pocketed }
@@ -291,7 +364,7 @@ fun PoolTableCanvas(
         // 6. Crisp aim guide
         val showAim = (phase == Phase.AIMING || phase == Phase.BREAK) && playerTurn
         if (showAim && aimPreview != null && cueBall != null) {
-            drawAimGuide(transform, cueBall, balls, aimPreview, cue, aimGuideLevel)
+            drawAimGuide(transform, cueBall, balls, aimPreview, cue, aimGuideLevel, pulse)
         }
 
         // 7. Detailed cue stick
@@ -304,6 +377,7 @@ fun PoolTableCanvas(
                 power = power,
                 pulling = pulling,
                 cue = cue,
+                chalkId = chalkId,
                 pulse = pulse,
                 alpha = if (phase == Phase.BOT_THINKING) 0.9f else 1f
             )
@@ -316,7 +390,11 @@ fun PoolTableCanvas(
     }
 }
 
-private fun DrawScope.drawOuterFrame(t: TableTransform, skin: TableSkin) {
+private fun DrawScope.drawOuterFrame(
+    t: TableTransform,
+    skin: TableSkin,
+    woodTexture: ImageBitmap?
+) {
     val rail = Table.RAIL
     val outerLeft = t.wx(-rail)
     val outerTop = t.wy(-rail)
@@ -356,6 +434,32 @@ private fun DrawScope.drawOuterFrame(t: TableTransform, skin: TableSkin) {
         size = Size(outerW, outerH),
         cornerRadius = CornerRadius(cornerR, cornerR)
     )
+
+    // Subtle HD wood grain overlay clipped inside outer rail frame
+    if (woodTexture != null) {
+        val frameClip = Path().apply {
+            addRoundRect(
+                RoundRect(
+                    left = outerLeft,
+                    top = outerTop,
+                    right = outerLeft + outerW,
+                    bottom = outerTop + outerH,
+                    cornerRadius = CornerRadius(cornerR, cornerR)
+                )
+            )
+        }
+        clipPath(frameClip) {
+            drawImage(
+                image = woodTexture,
+                dstOffset = IntOffset(outerLeft.roundToInt(), outerTop.roundToInt()),
+                dstSize = IntSize(
+                    outerW.roundToInt().coerceAtLeast(1),
+                    outerH.roundToInt().coerceAtLeast(1)
+                ),
+                alpha = 0.28f
+            )
+        }
+    }
 
     // Outer metallic/dark rim bevel
     drawRoundRect(
@@ -526,7 +630,8 @@ private fun DrawScope.drawFeltAndMarkings(
     t: TableTransform,
     skin: TableSkin,
     watermarkPaint: AndroidPaint,
-    watermarkSubPaint: AndroidPaint
+    watermarkSubPaint: AndroidPaint,
+    feltTexture: ImageBitmap?
 ) {
     val feltLeft = t.wx(0f)
     val feltTop = t.wy(0f)
@@ -578,6 +683,24 @@ private fun DrawScope.drawFeltAndMarkings(
         topLeft = Offset(feltLeft, feltTop),
         size = Size(feltW, feltH)
     )
+
+    // Subtle HD cloth weave texture clipped inside the felt playing area
+    if (feltTexture != null) {
+        val feltClip = Path().apply {
+            addRect(Rect(feltLeft, feltTop, feltLeft + feltW, feltTop + feltH))
+        }
+        clipPath(feltClip) {
+            drawImage(
+                image = feltTexture,
+                dstOffset = IntOffset(feltLeft.roundToInt(), feltTop.roundToInt()),
+                dstSize = IntSize(
+                    feltW.roundToInt().coerceAtLeast(1),
+                    feltH.roundToInt().coerceAtLeast(1)
+                ),
+                alpha = 0.22f
+            )
+        }
+    }
 
     // Inner rail shadows cast onto the felt cloth
     val topShadowH = 1.85f * t.scale
@@ -751,7 +874,8 @@ private fun DrawScope.drawBalls(
     t: TableTransform,
     balls: List<Ball>,
     skin: TableSkin,
-    numberPaint: AndroidPaint
+    numberPaint: AndroidPaint,
+    ballSkinId: String
 ) {
     val feltBounce = Color(skin.feltColor)
 
@@ -761,7 +885,7 @@ private fun DrawScope.drawBalls(
             val anim = ball.pocketAnim.coerceIn(0f, 1f)
             val ballScale = (1f - 0.55f * anim).coerceAtLeast(0.18f)
             val alpha = (1f - anim * anim).coerceIn(0f, 1f)
-            drawSingleBall(t, ball, ballScale, alpha, feltBounce, numberPaint)
+            drawSingleBall(t, ball, ballScale, alpha, feltBounce, numberPaint, ballSkinId)
         }
     }
 
@@ -790,7 +914,7 @@ private fun DrawScope.drawBalls(
     // Pass 3: Active 3D-shaded pool balls
     for (ball in balls) {
         if (!ball.pocketed) {
-            drawSingleBall(t, ball, 1f, 1f, feltBounce, numberPaint)
+            drawSingleBall(t, ball, 1f, 1f, feltBounce, numberPaint, ballSkinId)
         }
     }
 }
@@ -801,7 +925,8 @@ private fun DrawScope.drawSingleBall(
     ballScale: Float,
     alpha: Float,
     feltBounce: Color,
-    numberPaint: AndroidPaint
+    numberPaint: AndroidPaint,
+    ballSkinId: String
 ) {
     val cx = t.wx(ball.x)
     val cy = t.wy(ball.y)
@@ -979,19 +1104,133 @@ private fun DrawScope.drawSingleBall(
             center = center
         )
 
+        // Equipped ball skin subtle visual treatment
+        val skinKey = ballSkinId.lowercase()
+        when (skinKey) {
+            "blackgold" -> {
+                drawCircle(
+                    color = Color(0xFFF5C542).copy(alpha = 0.72f * alpha),
+                    radius = r * 0.88f,
+                    center = center,
+                    style = Stroke(width = (r * 0.085f).coerceAtLeast(0.9f))
+                )
+            }
+            "neon" -> {
+                drawCircle(
+                    brush = Brush.sweepGradient(
+                        colors = listOf(
+                            Color(0xFF22D3EE).copy(alpha = 0.78f * alpha),
+                            Color(0xFFE879F9).copy(alpha = 0.78f * alpha),
+                            Color(0xFF22D3EE).copy(alpha = 0.78f * alpha)
+                        ),
+                        center = center
+                    ),
+                    radius = r * 0.90f,
+                    center = center,
+                    style = Stroke(width = (r * 0.11f).coerceAtLeast(1.1f))
+                )
+            }
+            "ice", "snowman" -> {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color(0xFFE0F2FE).copy(alpha = 0.24f * alpha),
+                            Color(0xFF7DD3FC).copy(alpha = 0.14f * alpha),
+                            Color(0xFFBAE6FD).copy(alpha = 0.42f * alpha)
+                        ),
+                        center = center,
+                        radius = r
+                    ),
+                    radius = r,
+                    center = center
+                )
+            }
+            "lava", "flame", "demon" -> {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            Color(0xFFF97316).copy(alpha = 0.22f * alpha),
+                            Color(0xFFEF4444).copy(alpha = 0.56f * alpha)
+                        ),
+                        center = center,
+                        radius = r
+                    ),
+                    radius = r,
+                    center = center
+                )
+            }
+            "chrome" -> {
+                drawCircle(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.44f * alpha),
+                            Color(0xFF94A3B8).copy(alpha = 0.14f * alpha),
+                            Color.White.copy(alpha = 0.36f * alpha)
+                        ),
+                        start = Offset(cx - r, cy - r),
+                        end = Offset(cx + r, cy + r)
+                    ),
+                    radius = r,
+                    center = center
+                )
+            }
+            "royal", "galaxy" -> {
+                drawCircle(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color(0xFFA855F7).copy(alpha = 0.72f * alpha),
+                            Color(0xFFF5C542).copy(alpha = 0.72f * alpha)
+                        ),
+                        start = Offset(cx - r, cy - r),
+                        end = Offset(cx + r, cy + r)
+                    ),
+                    radius = r * 0.89f,
+                    center = center,
+                    style = Stroke(width = (r * 0.095f).coerceAtLeast(1.0f))
+                )
+            }
+            "toxic" -> {
+                drawCircle(
+                    color = Color(0xFF84CC16).copy(alpha = 0.68f * alpha),
+                    radius = r * 0.90f,
+                    center = center,
+                    style = Stroke(width = (r * 0.095f).coerceAtLeast(1.0f))
+                )
+            }
+            "ocean", "tech" -> {
+                drawCircle(
+                    color = Color(0xFF38BDF8).copy(alpha = 0.62f * alpha),
+                    radius = r * 0.90f,
+                    center = center,
+                    style = Stroke(width = (r * 0.085f).coerceAtLeast(0.9f))
+                )
+            }
+            "classic" -> Unit
+            else -> {
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.30f * alpha),
+                    radius = r * 0.88f,
+                    center = center,
+                    style = Stroke(width = (r * 0.07f).coerceAtLeast(0.8f))
+                )
+            }
+        }
+
         // Glossy top-left specular highlight
         val specCenter = Offset(cx - r * 0.34f, cy - r * 0.36f)
+        val specBoost = if (skinKey == "chrome") 1.15f else 1.0f
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    Color.White.copy(alpha = 0.78f * alpha),
-                    Color.White.copy(alpha = 0.22f * alpha),
+                    Color.White.copy(alpha = (0.78f * specBoost).coerceAtMost(0.96f) * alpha),
+                    Color.White.copy(alpha = (0.22f * specBoost).coerceAtMost(0.45f) * alpha),
                     Color.Transparent
                 ),
                 center = specCenter,
-                radius = r * 0.42f
+                radius = r * (if (skinKey == "chrome") 0.50f else 0.42f)
             ),
-            radius = r * 0.42f,
+            radius = r * (if (skinKey == "chrome") 0.50f else 0.42f),
             center = specCenter
         )
         // Sharp pinpoint gloss glint
@@ -1017,15 +1256,25 @@ private fun DrawScope.drawAimGuide(
     balls: List<Ball>,
     preview: AimPreview,
     cue: CueDef,
-    aimGuideLevel: Int
+    aimGuideLevel: Int,
+    pulse: Float
 ) {
     val start = Offset(t.wx(cueBall.x), t.wy(cueBall.y))
     val hit = Offset(t.wx(preview.hitX), t.wy(preview.hitY))
     val rPx = Table.R * t.scale
 
+    val hitNum = preview.hitBallNumber
+    val isCushionHit = hitNum == null
+    val isIllegalBall = hitNum != null && !preview.legalTarget
+
     val legalColor = Color(0xFF42F5E6)
+    val cushionColor = Color(0xFFF6D365)
     val illegalColor = Color(0xFFFF4D5A)
-    val guideColor = if (preview.legalTarget) legalColor else illegalColor
+    val guideColor = when {
+        isCushionHit -> cushionColor
+        isIllegalBall -> illegalColor
+        else -> legalColor
+    }
 
     val dash = PathEffect.dashPathEffect(
         floatArrayOf((0.9f * t.scale).coerceAtLeast(6f), (0.65f * t.scale).coerceAtLeast(4.5f)),
@@ -1053,24 +1302,32 @@ private fun DrawScope.drawAimGuide(
 
     // Ghost ball at impact point
     drawCircle(
-        color = guideColor.copy(alpha = 0.14f),
+        color = guideColor.copy(alpha = if (isCushionHit) 0.12f else 0.14f),
         radius = rPx,
         center = hit
     )
     drawCircle(
-        color = guideColor.copy(alpha = 0.92f),
+        color = if (isCushionHit) Color.White.copy(alpha = 0.88f) else guideColor.copy(alpha = 0.92f),
         radius = rPx,
         center = hit,
         style = Stroke(width = (0.18f * t.scale).coerceAtLeast(1.8f))
     )
+    if (isCushionHit) {
+        drawCircle(
+            color = cushionColor.copy(alpha = 0.60f),
+            radius = rPx * 0.84f,
+            center = hit,
+            style = Stroke(width = (0.10f * t.scale).coerceAtLeast(1.1f))
+        )
+    }
     drawCircle(
         color = Color.White.copy(alpha = 0.92f),
         radius = (0.18f * t.scale).coerceAtLeast(1.8f),
         center = hit
     )
 
-    // Illegal target X indicator inside ghost ball
-    if (!preview.legalTarget) {
+    // Illegal target X indicator inside ghost ball (only when aiming at an illegal object ball)
+    if (isIllegalBall) {
         val cross = rPx * 0.44f
         val xStroke = (0.20f * t.scale).coerceAtLeast(2f)
         drawLine(
@@ -1089,8 +1346,35 @@ private fun DrawScope.drawAimGuide(
         )
     }
 
+    // Cushion bank/kick reflection line (clipped strictly to felt bounds)
+    if (isCushionHit && aimGuideLevel >= 1) {
+        val refMag = hypot(preview.cueDeflectX.toDouble(), preview.cueDeflectY.toDouble()).toFloat()
+        if (refMag > 0.001f) {
+            val rnx = preview.cueDeflectX / refMag
+            val rny = preview.cueDeflectY / refMag
+            val bankLen = (11f + cue.aim * 2.0f + aimGuideLevel * 4.5f).coerceIn(11f, 44f)
+            val (endX, endY) = clipRayToFelt(preview.hitX, preview.hitY, rnx, rny, bankLen)
+            val bankEnd = Offset(t.wx(endX), t.wy(endY))
+            drawLine(
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.85f),
+                        cushionColor.copy(alpha = 0.72f),
+                        cushionColor.copy(alpha = 0.06f)
+                    ),
+                    start = hit,
+                    end = bankEnd
+                ),
+                start = hit,
+                end = bankEnd,
+                strokeWidth = (0.17f * t.scale).coerceAtLeast(1.6f),
+                cap = StrokeCap.Round,
+                pathEffect = dash
+            )
+        }
+    }
+
     // Object ball target path & cue ball deflection tangent
-    val hitNum = preview.hitBallNumber
     if (hitNum != null) {
         val hitBall = balls.firstOrNull { it.number == hitNum && !it.pocketed }
         val objStartX = hitBall?.x ?: (preview.hitX + preview.objDirX * Table.R * 2f)
@@ -1102,7 +1386,8 @@ private fun DrawScope.drawAimGuide(
             val nx = preview.objDirX / objDirMag
             val ny = preview.objDirY / objDirMag
             val objLen = (9f + cue.aim * 2.2f + aimGuideLevel * 4.5f).coerceIn(9f, 46f)
-            val objEnd = Offset(t.wx(objStartX + nx * objLen), t.wy(objStartY + ny * objLen))
+            val (clippedObjX, clippedObjY) = clipRayToFelt(objStartX, objStartY, nx, ny, objLen)
+            val objEnd = Offset(t.wx(clippedObjX), t.wy(clippedObjY))
 
             drawLine(
                 brush = Brush.linearGradient(
@@ -1122,15 +1407,58 @@ private fun DrawScope.drawAimGuide(
                 center = objStart,
                 style = Stroke(width = (0.14f * t.scale).coerceAtLeast(1.4f))
             )
+
+            // Target pocket highlight glow if object-ball ray is lined up with a pocket
+            var targetPocket: Pocket? = null
+            var bestProj = Float.POSITIVE_INFINITY
+            for (pocket in Table.pockets) {
+                val px = pocket.x - objStartX
+                val py = pocket.y - objStartY
+                val proj = px * nx + py * ny
+                if (proj > 0f && proj < bestProj) {
+                    val perpX = px - proj * nx
+                    val perpY = py - proj * ny
+                    val perpDist = hypot(perpX.toDouble(), perpY.toDouble()).toFloat()
+                    if (perpDist <= pocket.r * 1.15f) {
+                        bestProj = proj
+                        targetPocket = pocket
+                    }
+                }
+            }
+            if (targetPocket != null) {
+                val pCenter = Offset(t.wx(targetPocket.x), t.wy(targetPocket.y))
+                val pRadius = targetPocket.r * t.scale
+                val pocketGlow = Color(0xFF34F5C5)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            pocketGlow.copy(alpha = 0.30f + 0.14f * pulse),
+                            legalColor.copy(alpha = 0.14f + 0.08f * pulse),
+                            Color.Transparent
+                        ),
+                        center = pCenter,
+                        radius = pRadius * (1.55f + 0.15f * pulse)
+                    ),
+                    radius = pRadius * (1.55f + 0.15f * pulse),
+                    center = pCenter
+                )
+                drawCircle(
+                    color = pocketGlow.copy(alpha = 0.72f + 0.24f * pulse),
+                    radius = pRadius * (1.16f + 0.06f * pulse),
+                    center = pCenter,
+                    style = Stroke(width = (0.20f * t.scale).coerceAtLeast(1.8f))
+                )
+            }
         }
 
-        // Subtle cue ball deflection tangent line
+        // Subtle cue ball deflection tangent line (clipped strictly to felt bounds)
         val defMag = hypot(preview.cueDeflectX.toDouble(), preview.cueDeflectY.toDouble()).toFloat()
         if (defMag > 0.001f) {
             val dnx = preview.cueDeflectX / defMag
             val dny = preview.cueDeflectY / defMag
             val defLen = (5.5f + cue.aim * 0.85f + aimGuideLevel * 1.6f).coerceIn(5.5f, 18f)
-            val defEnd = Offset(t.wx(preview.hitX + dnx * defLen), t.wy(preview.hitY + dny * defLen))
+            val (clippedDefX, clippedDefY) = clipRayToFelt(preview.hitX, preview.hitY, dnx, dny, defLen)
+            val defEnd = Offset(t.wx(clippedDefX), t.wy(clippedDefY))
             drawLine(
                 brush = Brush.linearGradient(
                     colors = listOf(Color.White.copy(alpha = 0.65f), Color.White.copy(alpha = 0.04f)),
@@ -1154,6 +1482,7 @@ private fun DrawScope.drawCueStick(
     power: Float,
     pulling: Boolean,
     cue: CueDef,
+    chalkId: String,
     pulse: Float,
     alpha: Float
 ) {
@@ -1222,14 +1551,15 @@ private fun DrawScope.drawCueStick(
         // 1. Cue drop shadow
         drawSegment(0f, cueLen, Color.Black, shadowOnly = true)
 
-        // 2. Blue chalked tip
+        // 2. Equipped chalk tip
+        val tipChalk = chalkColor(chalkId)
         val tipCenter = Offset(x0 - tipLen * 0.5f, cb.y)
         drawCircle(
-            color = Color(0xFF1F7CE0).copy(alpha = alpha),
+            color = tipChalk.darken(0.88f).copy(alpha = alpha),
             radius = rTip * 1.02f,
             center = Offset(x0 - tipLen * 0.2f, cb.y)
         )
-        drawSegment(0f, tipLen, Color(0xFF2884E8))
+        drawSegment(0f, tipLen, tipChalk)
 
         // 3. White ferrule
         drawSegment(tipLen, tipLen + ferruleLen, Color(0xFFF4F1E8))

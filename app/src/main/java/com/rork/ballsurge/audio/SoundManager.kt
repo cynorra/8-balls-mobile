@@ -81,11 +81,15 @@ enum class Voice(@RawRes val resId: Int) {
     PERFECT_BREAK(R.raw.vo_perfect_break),
 }
 
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+
 object SoundManager {
     private var appContext: Context? = null
     private var pool: SoundPool? = null
-    private val sfxIds = mutableMapOf<Sfx, Int>()
-    private val voiceIds = mutableMapOf<Voice, Int>()
+    private val sfxIds = ConcurrentHashMap<Sfx, Int>()
+    private val voiceIds = ConcurrentHashMap<Voice, Int>()
+    private val loadExecutor = Executors.newSingleThreadExecutor()
     private var musicPlayer: MediaPlayer? = null
     private var currentTrackId: String? = null
 
@@ -97,7 +101,8 @@ object SoundManager {
 
     fun init(context: Context) {
         if (pool != null) return
-        appContext = context.applicationContext
+        val app = context.applicationContext
+        appContext = app
         val attrs = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_GAME)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
@@ -107,11 +112,21 @@ object SoundManager {
             .setAudioAttributes(attrs)
             .build()
         pool = sp
-        Sfx.entries.forEach { sfx ->
-            runCatching { sfxIds[sfx] = sp.load(context, sfx.resId, 1) }
-        }
-        Voice.entries.forEach { vo ->
-            runCatching { voiceIds[vo] = sp.load(context, vo.resId, 1) }
+        // Load all 45 raw SFX/voice assets off the main thread to eliminate startup stall
+        loadExecutor.execute {
+            // Prioritize UI & core gameplay SFX first
+            val priority = listOf(Sfx.UI, Sfx.CUE, Sfx.CLACK, Sfx.CUSHION, Sfx.POCKET, Sfx.BREAK, Sfx.CUE_POWER)
+            priority.forEach { sfx ->
+                runCatching { sfxIds[sfx] = sp.load(app, sfx.resId, 1) }
+            }
+            Sfx.entries.forEach { sfx ->
+                if (!sfxIds.containsKey(sfx)) {
+                    runCatching { sfxIds[sfx] = sp.load(app, sfx.resId, 1) }
+                }
+            }
+            Voice.entries.forEach { vo ->
+                runCatching { voiceIds[vo] = sp.load(app, vo.resId, 1) }
+            }
         }
     }
 

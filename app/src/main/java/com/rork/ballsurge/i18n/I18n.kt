@@ -96,13 +96,15 @@ object I18n {
 
 @Composable
 fun L(@StringRes id: Int, vararg args: Any): String {
-    val ctx = LocalContext.current
     val lang by I18n.current.collectAsState()
+    val resolved = I18n.s(id, *args)
+    if (resolved.isNotEmpty()) return resolved.also { lang.tag }
+    val ctx = LocalContext.current
     return try {
         if (args.isEmpty()) ctx.getString(id) else ctx.getString(id, *args)
     } catch (_: Exception) {
-        I18n.s(id, *args)
-    }.also { lang.tag }
+        ""
+    }
 }
 
 val LocalAppLanguage = staticCompositionLocalOf { I18n.languages.first() }

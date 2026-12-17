@@ -52,6 +52,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -88,6 +89,10 @@ import com.rork.ballsurge.game.Phase
 import com.rork.ballsurge.game.render.PoolTableCanvas
 import com.rork.ballsurge.ui.theme.SairaCondensed
 import com.rork.ballsurge.ui.theme.Surge
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -127,10 +132,12 @@ fun MatchScreen(
     mode: MatchMode,
     onExitToLobby: () -> Unit,
     onRematch: () -> Unit,
+    opponentName: String? = null,
+    opponentAvatarRes: Int? = null,
     viewModel: MatchViewModel = viewModel(),
 ) {
-    LaunchedEffect(salonId, mode) {
-        viewModel.startMatch(salonId, mode)
+    LaunchedEffect(salonId, mode, opponentName, opponentAvatarRes) {
+        viewModel.startMatch(salonId, mode, opponentName, opponentAvatarRes)
     }
 
     val ui by viewModel.ui.collectAsState()
@@ -139,6 +146,10 @@ fun MatchScreen(
     var showPauseDialog by remember { mutableStateOf(false) }
     var showSpinOverlay by remember { mutableStateOf(false) }
     var showEmoteOverlay by remember { mutableStateOf(false) }
+
+    LaunchedEffect(showPauseDialog) {
+        viewModel.setPaused(showPauseDialog)
+    }
 
     val tableSkin = remember(profile.equippedTableSkinId) {
         Catalog.tableSkin(profile.equippedTableSkinId)
@@ -158,8 +169,9 @@ fun MatchScreen(
     val isBallInHand = canHumanAct && ui.phase == Phase.BALL_IN_HAND
     val aimGuideLevel = if (profile.settings.showGuideline) profile.settings.aimGuideLevel else 0
 
-    BackHandler(enabled = ui.phase != Phase.MATCH_OVER) {
+    BackHandler(enabled = true) {
         when {
+            ui.phase == Phase.MATCH_OVER -> onExitToLobby()
             showSpinOverlay -> showSpinOverlay = false
             showEmoteOverlay -> showEmoteOverlay = false
             else -> showPauseDialog = !showPauseDialog
@@ -219,6 +231,14 @@ fun MatchScreen(
                     showSpinOverlay = false
                     showEmoteOverlay = false
                     showPauseDialog = true
+                },
+                onMoveCue = {
+                    SoundManager.play(Sfx.UI)
+                    viewModel.enablePracticeBallInHand()
+                },
+                onReRack = {
+                    SoundManager.play(Sfx.UI)
+                    viewModel.startMatch(salonId, MatchMode.PRACTICE)
                 },
             )
 
@@ -299,6 +319,10 @@ fun MatchScreen(
                         onAimChange = { angle -> viewModel.setAimAngle(angle) },
                         onCueBallDrag = { tx, ty -> viewModel.moveCueBall(tx, ty) },
                         onCueBallDrop = {},
+                        aimSensitivity = profile.settings.aimSensitivity,
+                        tapToAim = profile.settings.tapToAim,
+                        chalkId = profile.equippedChalkId,
+                        ballSkinId = profile.equippedBallSkinId,
                         modifier = Modifier.fillMaxSize(),
                     )
 
@@ -386,7 +410,7 @@ fun MatchScreen(
                 onRestart = {
                     SoundManager.play(Sfx.UI)
                     showPauseDialog = false
-                    viewModel.startMatch(salonId, mode)
+                    viewModel.startMatch(salonId, mode, opponentName, opponentAvatarRes)
                 },
                 onForfeitAndExit = {
                     SoundManager.play(Sfx.UI)
@@ -408,6 +432,7 @@ fun MatchScreen(
         ) {
             MatchResultOverlay(
                 ui = ui,
+                playerCoins = profile.coins,
                 onRematch = {
                     SoundManager.play(Sfx.UI)
                     onRematch()
@@ -427,6 +452,8 @@ private fun MatchTopHud(
     playerName: String,
     playerAvatarRes: Int,
     onPauseClick: () -> Unit,
+    onMoveCue: () -> Unit,
+    onReRack: () -> Unit,
 ) {
     val playerActive = ui.playerTurn && ui.phase != Phase.MATCH_OVER
     val opponentActive = !ui.playerTurn && ui.phase != Phase.MATCH_OVER
@@ -540,28 +567,37 @@ private fun MatchTopHud(
             }
         }
 
-        // Right: Opponent HUD Card + Emote + Pause Button
+        // Right: Practice Stats or Opponent HUD Card + Emote + Pause Button
         Row(
             modifier = Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.End,
         ) {
             Box(modifier = Modifier.weight(1f)) {
-                PlayerHudCard(
-                    name = ui.opponentName,
-                    avatarRes = ui.opponentAvatarRes,
-                    group = ui.opponentGroup,
-                    balls = ui.balls,
-                    active = opponentActive,
-                    alignRight = true,
-                )
-                if (ui.opponentEmote != null) {
-                    EmoteBubble(
-                        text = ui.opponentEmote,
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(end = 48.dp),
+                if (ui.mode == MatchMode.PRACTICE) {
+                    PracticeStatsCard(
+                        pottedCount = ui.playerPotted.size,
+                        shotCount = ui.shotNumber,
+                        onMoveCue = onMoveCue,
+                        onReRack = onReRack,
                     )
+                } else {
+                    PlayerHudCard(
+                        name = ui.opponentName,
+                        avatarRes = ui.opponentAvatarRes,
+                        group = ui.opponentGroup,
+                        balls = ui.balls,
+                        active = opponentActive,
+                        alignRight = true,
+                    )
+                    if (ui.opponentEmote != null) {
+                        EmoteBubble(
+                            text = ui.opponentEmote,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(end = 48.dp),
+                        )
+                    }
                 }
             }
 
@@ -580,6 +616,94 @@ private fun MatchTopHud(
                     contentDescription = "Pause",
                     tint = Surge.Text,
                     modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PracticeStatsCard(
+    pottedCount: Int,
+    shotCount: Int,
+    onMoveCue: () -> Unit,
+    onReRack: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(
+                Brush.horizontalGradient(
+                    colors = listOf(Surge.Panel, Surge.Navy.copy(alpha = 0.92f)),
+                ),
+            )
+            .border(1.dp, Surge.Cyan.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.Start,
+        ) {
+            Text(
+                text = "POTTED: $pottedCount/15",
+                fontFamily = SairaCondensed,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 12.sp,
+                color = Surge.Cyan,
+                maxLines = 1,
+            )
+            Text(
+                text = "SHOTS: $shotCount",
+                fontFamily = SairaCondensed,
+                fontWeight = FontWeight.Bold,
+                fontSize = 11.sp,
+                color = Surge.TextDim,
+                maxLines = 1,
+            )
+        }
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Surge.Royal)
+                    .border(1.dp, Surge.Cyan.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+                    .clickable(onClick = onMoveCue)
+                    .padding(horizontal = 7.dp, vertical = 5.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "MOVE CUE",
+                    fontFamily = SairaCondensed,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 10.sp,
+                    color = Color.White,
+                    maxLines = 1,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Surge.OrangeDeep)
+                    .border(1.dp, Surge.Gold.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+                    .clickable(onClick = onReRack)
+                    .padding(horizontal = 7.dp, vertical = 5.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "RE-RACK",
+                    fontFamily = SairaCondensed,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 10.sp,
+                    color = Color.White,
+                    maxLines = 1,
                 )
             }
         }
@@ -834,17 +958,23 @@ private fun VerticalPowerCueBar(
     val latestEnabled by rememberUpdatedState(enabled)
     val latestOnPowerPull by rememberUpdatedState(onPowerPull)
     val latestOnRelease by rememberUpdatedState(onRelease)
+    var cancelledBySlide by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier.alpha(if (enabled) 1f else 0.4f),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
-            text = if (pulling && power < 0.05f) "CANCEL" else "${(power * 100).roundToInt()}%",
+            text = when {
+                cancelledBySlide -> "CANCEL"
+                pulling && power < 0.05f -> "CANCEL"
+                else -> "${(power * 100).roundToInt()}%"
+            },
             fontFamily = SairaCondensed,
             fontWeight = FontWeight.ExtraBold,
             fontSize = 11.sp,
             color = when {
+                cancelledBySlide -> Surge.Loss
                 pulling && power < 0.05f -> Surge.TextDim
                 power > 0.78f -> Surge.Loss
                 power > 0.45f -> Surge.Gold
@@ -860,43 +990,81 @@ private fun VerticalPowerCueBar(
                 .width(38.dp)
                 .weight(1f)
                 .clip(RoundedCornerShape(19.dp))
-                .background(Color(0xCC0A0E1A))
+                .background(if (cancelledBySlide) Color(0xCC2A0E14) else Color(0xCC0A0E1A))
                 .border(
                     width = 1.5.dp,
-                    color = if (pulling) Surge.Gold else Surge.Stroke,
+                    color = when {
+                        cancelledBySlide -> Surge.Loss
+                        pulling -> Surge.Gold
+                        else -> Surge.Stroke
+                    },
                     shape = RoundedCornerShape(19.dp),
                 )
                 .pointerInput(Unit) {
+                    val cancelThresholdPx = 64.dp.toPx()
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         if (!latestEnabled) return@awaitEachGesture
                         down.consume()
 
+                        val startX = down.position.x
                         val startY = down.position.y
                         val maxPullPx = (size.height * 0.78f).coerceAtLeast(120f)
                         var currentPower = 0f
+                        var isCancelled = false
+                        var lastStep = 0
+                        cancelledBySlide = false
                         latestOnPowerPull(0f, true)
 
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id }
-                                ?: event.changes.firstOrNull()
-                                ?: break
-                            if (!change.pressed) {
-                                change.consume()
-                                if (currentPower < 0.05f) {
-                                    latestOnPowerPull(0f, false)
-                                } else {
-                                    latestOnRelease()
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                    ?: event.changes.firstOrNull()
+                                    ?: break
+                                if (!change.pressed) {
+                                    change.consume()
+                                    if (isCancelled || currentPower < 0.05f) {
+                                        latestOnPowerPull(0f, false)
+                                    } else {
+                                        latestOnRelease()
+                                    }
+                                    break
                                 }
-                                break
+                                if (change.positionChanged()) {
+                                    val horizDist = abs(change.position.x - startX)
+                                    isCancelled = horizDist > cancelThresholdPx
+                                    cancelledBySlide = isCancelled
+                                    if (isCancelled) {
+                                        currentPower = 0f
+                                        lastStep = 0
+                                        latestOnPowerPull(0f, true)
+                                    } else {
+                                        val dragDown = (change.position.y - startY).coerceAtLeast(0f)
+                                        currentPower = (dragDown / maxPullPx).coerceIn(0f, 1f)
+                                        val step = when {
+                                            currentPower >= 0.98f -> 4
+                                            currentPower >= 0.75f -> 3
+                                            currentPower >= 0.50f -> 2
+                                            currentPower >= 0.25f -> 1
+                                            else -> 0
+                                        }
+                                        if (step > lastStep) {
+                                            SoundManager.play(
+                                                Sfx.CUE_POWER,
+                                                volume = 0.28f + step * 0.12f,
+                                                rate = 0.92f + step * 0.08f,
+                                            )
+                                            SoundManager.vibrate(8L)
+                                        }
+                                        lastStep = step
+                                        latestOnPowerPull(currentPower, true)
+                                    }
+                                    change.consume()
+                                }
                             }
-                            if (change.positionChanged()) {
-                                val dragDown = (change.position.y - startY).coerceAtLeast(0f)
-                                currentPower = (dragDown / maxPullPx).coerceIn(0f, 1f)
-                                latestOnPowerPull(currentPower, true)
-                                change.consume()
-                            }
+                        } finally {
+                            cancelledBySlide = false
                         }
                     }
                 },
@@ -986,10 +1154,10 @@ private fun SideQuickControls(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
     ) {
-        // Fine Aim -
-        ControlCircleButton(
+        // Fine Aim - (supports tap & hold-to-repeat)
+        HoldRepeatCircleButton(
             enabled = canAim,
-            onClick = { onFineAimDelta(-0.008f) },
+            onStep = { onFineAimDelta(-0.008f) },
         ) {
             Icon(
                 imageVector = Icons.Rounded.Remove,
@@ -999,10 +1167,10 @@ private fun SideQuickControls(
             )
         }
 
-        // Fine Aim +
-        ControlCircleButton(
+        // Fine Aim + (supports tap & hold-to-repeat)
+        HoldRepeatCircleButton(
             enabled = canAim,
-            onClick = { onFineAimDelta(0.008f) },
+            onStep = { onFineAimDelta(0.008f) },
         ) {
             Icon(
                 imageVector = Icons.Rounded.Add,
@@ -1062,6 +1230,65 @@ private fun SideQuickControls(
                 modifier = Modifier.size(19.dp),
             )
         }
+    }
+}
+
+@Composable
+private fun HoldRepeatCircleButton(
+    enabled: Boolean,
+    onStep: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val latestEnabled by rememberUpdatedState(enabled)
+    val latestOnStep by rememberUpdatedState(onStep)
+    val scope = rememberCoroutineScope()
+    var pressed by remember { mutableStateOf(false) }
+
+    Box(
+        modifier = Modifier
+            .size(42.dp)
+            .alpha(if (enabled) 1f else 0.42f)
+            .clip(CircleShape)
+            .background(if (pressed) Surge.Navy else Surge.Panel)
+            .border(
+                width = if (pressed) 1.5.dp else 1.dp,
+                color = if (pressed) Surge.Gold else Surge.Stroke,
+                shape = CircleShape,
+            )
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    if (!latestEnabled) return@awaitEachGesture
+                    down.consume()
+                    pressed = true
+                    latestOnStep()
+                    val repeatJob = scope.launch {
+                        delay(260L)
+                        while (isActive && latestEnabled) {
+                            latestOnStep()
+                            delay(60L)
+                        }
+                    }
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                                ?: event.changes.firstOrNull()
+                                ?: break
+                            if (!change.pressed) {
+                                change.consume()
+                                break
+                            }
+                        }
+                    } finally {
+                        repeatJob.cancel()
+                        pressed = false
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        content()
     }
 }
 
@@ -1546,11 +1773,13 @@ private fun PauseOverlay(
 @Composable
 private fun MatchResultOverlay(
     ui: MatchUi,
+    playerCoins: Long,
     onRematch: () -> Unit,
     onExitToLobby: () -> Unit,
 ) {
     val won = ui.playerWon == true
     val accent = if (won) Surge.Gold else Surge.Loss
+    val canRematch = ui.mode != MatchMode.VS_BOT || playerCoins >= ui.salon.stake
     val title = when {
         ui.mode == MatchMode.PASS_AND_PLAY && won -> "PLAYER 1 WINS!"
         ui.mode == MatchMode.PASS_AND_PLAY && !won -> "PLAYER 2 WINS!"
@@ -1609,24 +1838,37 @@ private fun MatchResultOverlay(
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (ui.mode == MatchMode.VS_BOT) {
-                    val prizeLabel = if (won) {
-                        "+${Catalog.formatChips(ui.salon.prize)}"
-                    } else {
-                        "-${Catalog.formatChips(ui.salon.stake)}"
-                    }
+                if (ui.mode == MatchMode.PASS_AND_PLAY) {
                     ResultStatColumn(
-                        label = if (won) "PRIZE WON" else "STAKE LOST",
-                        value = prizeLabel,
-                        valueColor = if (won) Surge.Win else Surge.Loss,
+                        label = "P1 POTTED",
+                        value = ui.playerPotted.size.toString(),
+                        valueColor = Surge.Cyan,
+                    )
+                    ResultStatColumn(
+                        label = "P2 POTTED",
+                        value = ui.opponentPotted.size.toString(),
+                        valueColor = Surge.Orange,
+                    )
+                } else {
+                    if (ui.mode == MatchMode.VS_BOT) {
+                        val prizeLabel = if (won) {
+                            "+${Catalog.formatChips(ui.salon.prize)}"
+                        } else {
+                            "-${Catalog.formatChips(ui.salon.stake)}"
+                        }
+                        ResultStatColumn(
+                            label = if (won) "PRIZE WON" else "STAKE LOST",
+                            value = prizeLabel,
+                            valueColor = if (won) Surge.Win else Surge.Loss,
+                        )
+                    }
+
+                    ResultStatColumn(
+                        label = "BALLS POTTED",
+                        value = ui.playerPotted.size.toString(),
+                        valueColor = Surge.Cyan,
                     )
                 }
-
-                ResultStatColumn(
-                    label = "BALLS POTTED",
-                    value = ui.playerPotted.size.toString(),
-                    valueColor = Surge.Cyan,
-                )
 
                 ResultStatColumn(
                     label = "SHOTS",
@@ -1656,17 +1898,20 @@ private fun MatchResultOverlay(
 
                 Button(
                     onClick = onRematch,
+                    enabled = canRematch,
                     modifier = Modifier.weight(1.2f),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = if (won) Surge.Orange else Surge.Royal,
+                        disabledContainerColor = Color(0xFF2B3247),
+                        disabledContentColor = Surge.TextDim,
                     ),
                 ) {
                     Text(
-                        text = "REMATCH",
+                        text = if (canRematch) "REMATCH" else "NEED COINS",
                         fontFamily = SairaCondensed,
                         fontWeight = FontWeight.Black,
                         fontSize = 16.sp,
-                        color = Color.White,
+                        color = if (canRematch) Color.White else Surge.Loss,
                     )
                 }
             }

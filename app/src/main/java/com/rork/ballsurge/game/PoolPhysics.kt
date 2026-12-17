@@ -104,7 +104,7 @@ class Ball(val number: Int) {
         get() = hypot(vx, vy)
 
     val slipping: Boolean
-        get() = abs(vx - wx) > SLIP_EPS || abs(vy - wy) > SLIP_EPS
+        get() = hypot(vx - wx, vy - wy) > SLIP_EPS
 
     val moving: Boolean
         get() = !pocketed && (abs(vx) > 0.001f || abs(vy) > 0.001f || slipping)
@@ -794,7 +794,7 @@ object PoolPhysics {
             objDirY = 0f,
             cueDeflectX = refX / refLen,
             cueDeflectY = refY / refLen,
-            legalTarget = false,
+            legalTarget = true,
         )
     }
 
