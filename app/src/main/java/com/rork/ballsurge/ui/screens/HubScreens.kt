@@ -86,6 +86,7 @@ import com.rork.ballsurge.data.CueDef
 import com.rork.ballsurge.data.PlayerRepository
 import com.rork.ballsurge.data.ShareHelper
 import com.rork.ballsurge.i18n.tx
+import com.rork.ballsurge.services.ReviewHelper
 import com.rork.ballsurge.data.Rarity
 import com.rork.ballsurge.data.TableSkin
 import com.rork.ballsurge.i18n.I18n
@@ -1476,6 +1477,30 @@ fun SettingsScreen(onBack: () -> Unit) {
                                 I18n.apply(lang.tag)
                             }
                         }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+                    val settingsCtx = androidx.compose.ui.platform.LocalContext.current
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Brush.horizontalGradient(listOf(Surge.Orange, Surge.Gold)))
+                            .clickable {
+                                SoundManager.play(Sfx.UI)
+                                PlayerRepository.markReviewCompleted()
+                                ReviewHelper.launchInAppReview(CurrentActivity.get(), settingsCtx)
+                            }
+                            .padding(vertical = 10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = tx("RATE 8 BALL SURGE ON GOOGLE PLAY ♥", "GOOGLE PLAY'DE DEĞERLENDİR ♥"),
+                            fontFamily = SairaCondensed,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 14.sp,
+                            color = Color(0xFF120B04),
+                        )
                     }
                 }
             }

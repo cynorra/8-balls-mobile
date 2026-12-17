@@ -80,6 +80,8 @@ data class PlayerProfile(
     val claimedInviteMilestones: List<Int> = emptyList(),
     val lastShareRewardDay: Long = 0L,
     val totalShares: Int = 0,
+    val hasReviewedApp: Boolean = false,
+    val lastReviewPromptDay: Long = 0L,
     val clubId: String? = null,
     val vipActive: Boolean = false,
     val profileCreated: Boolean = true,
@@ -511,6 +513,23 @@ object PlayerRepository {
             )
         }
         return true
+    }
+
+    fun shouldShowReviewPrompt(): Boolean {
+        val cur = _profile.value
+        if (cur.hasReviewedApp) return false
+        val today = System.currentTimeMillis() / 86_400_000L
+        return cur.lastReviewPromptDay == 0L || (today - cur.lastReviewPromptDay) >= 3L
+    }
+
+    fun markReviewCompleted() {
+        val today = System.currentTimeMillis() / 86_400_000L
+        update { it.copy(hasReviewedApp = true, lastReviewPromptDay = today) }
+    }
+
+    fun snoozeReviewPrompt() {
+        val today = System.currentTimeMillis() / 86_400_000L
+        update { it.copy(lastReviewPromptDay = today) }
     }
 
     fun claimPassTier(tier: PassTier): Boolean {

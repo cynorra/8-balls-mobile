@@ -37,7 +37,9 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,8 +64,11 @@ import com.rork.ballsurge.audio.SoundManager
 import com.rork.ballsurge.data.Catalog
 import com.rork.ballsurge.data.ChestDef
 import com.rork.ballsurge.data.OwnedChest
+import androidx.compose.ui.platform.LocalContext
 import com.rork.ballsurge.data.PlayerRepository
 import com.rork.ballsurge.i18n.tx
+import com.rork.ballsurge.services.ReviewHelper
+import com.rork.ballsurge.ui.components.CurrentActivity
 import com.rork.ballsurge.ui.theme.SairaCondensed
 import com.rork.ballsurge.ui.theme.Surge
 import kotlinx.coroutines.launch
@@ -113,9 +118,24 @@ fun LobbyScreen(
     val xpFraction = (profile.xp.toFloat() / xpMax.toFloat()).coerceIn(0f, 1f)
     val rankLabel = Catalog.rankLabel(profile.trophies)
     var showChestsDialog by remember { mutableStateOf(false) }
+    var showReviewDialog by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = showChestsDialog) {
-        showChestsDialog = false
+    LaunchedEffect(Unit) {
+        if (PlayerRepository.shouldShowReviewPrompt()) {
+            delay(1_200L)
+            if (PlayerRepository.shouldShowReviewPrompt()) {
+                showReviewDialog = true
+            }
+        }
+    }
+
+    BackHandler(enabled = showChestsDialog || showReviewDialog) {
+        if (showReviewDialog) {
+            PlayerRepository.snoozeReviewPrompt()
+            showReviewDialog = false
+        } else {
+            showChestsDialog = false
+        }
     }
 
     val hasClaimableMission = Catalog.dailyMissions.any { m ->
@@ -564,6 +584,154 @@ fun LobbyScreen(
                     showChestsDialog = false
                 },
             )
+        }
+
+        // Sincere, Policy-Compliant Google Play Review Prompt (no rewards, no gating)
+        AnimatedVisibility(
+            visible = showReviewDialog && !showChestsDialog,
+            enter = fadeIn() + scaleIn(initialScale = 0.92f),
+            exit = fadeOut() + scaleOut(targetScale = 0.92f),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            val ctx = LocalContext.current
+            PlayStoreReviewDialog(
+                onRateNow = {
+                    SoundManager.play(Sfx.UI)
+                    PlayerRepository.markReviewCompleted()
+                    showReviewDialog = false
+                    ReviewHelper.launchInAppReview(CurrentActivity.get(), ctx)
+                },
+                onLater = {
+                    SoundManager.play(Sfx.UI)
+                    PlayerRepository.snoozeReviewPrompt()
+                    showReviewDialog = false
+                },
+                onAlreadyReviewed = {
+                    SoundManager.play(Sfx.UI)
+                    PlayerRepository.markReviewCompleted()
+                    showReviewDialog = false
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlayStoreReviewDialog(
+    onRateNow: () -> Unit,
+    onLater: () -> Unit,
+    onAlreadyReviewed: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xC804060E))
+            .clickable(onClick = onLater),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier
+                .width(420.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color(0xFF1A223A), Color(0xFF0D1324)),
+                    ),
+                )
+                .border(1.5.dp, Surge.Gold.copy(alpha = 0.75f), RoundedCornerShape(24.dp))
+                .clickable(enabled = false, onClick = {})
+                .padding(horizontal = 24.dp, vertical = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = "♥  ★ ★ ★ ★ ★  ♥",
+                fontFamily = SairaCondensed,
+                fontWeight = FontWeight.Black,
+                fontSize = 20.sp,
+                color = Surge.Gold,
+                letterSpacing = 2.sp,
+            )
+            Text(
+                text = tx("ENJOYING 8 BALL SURGE?", "8 BALL SURGE HOŞUNA GİDİYOR MU?"),
+                fontFamily = SairaCondensed,
+                fontWeight = FontWeight.Black,
+                fontSize = 22.sp,
+                color = Color.White,
+            )
+            Text(
+                text = tx(
+                    "We build 8 Ball Surge with love for pool fans. Your honest review on Google Play helps us improve the game and reach more players ♥",
+                    "8 Ball Surge'ü bilardo severler için büyük bir özenle geliştiriyoruz. Google Play'de samimi bir yorum bırakarak hem oyunu geliştirmemize hem de daha fazla oyuncuya ulaşmamıza destek olabilirsin ♥",
+                ),
+                fontFamily = SairaCondensed,
+                fontWeight = FontWeight.Medium,
+                fontSize = 14.sp,
+                color = Surge.TextDim,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Brush.horizontalGradient(listOf(Surge.Orange, Surge.Gold)))
+                    .clickable(onClick = onRateNow)
+                    .padding(vertical = 11.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = tx("RATE ON GOOGLE PLAY ♥", "GOOGLE PLAY'DE YORUM YAP ♥"),
+                    fontFamily = SairaCondensed,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 16.sp,
+                    color = Color(0xFF120B04),
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0x22FFFFFF))
+                        .border(1.dp, Surge.Stroke, RoundedCornerShape(12.dp))
+                        .clickable(onClick = onLater)
+                        .padding(vertical = 9.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = tx("MAYBE LATER", "SONRA HATIRLAT"),
+                        fontFamily = SairaCondensed,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        color = Surge.Text,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0x16FFFFFF))
+                        .border(1.dp, Surge.Stroke, RoundedCornerShape(12.dp))
+                        .clickable(onClick = onAlreadyReviewed)
+                        .padding(vertical = 9.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = tx("ALREADY REVIEWED", "ZATEN YORUM YAPTIM"),
+                        fontFamily = SairaCondensed,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        color = Surge.TextDim,
+                    )
+                }
+            }
         }
     }
 }
